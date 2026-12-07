@@ -28,7 +28,8 @@ defmodule AriadneFlow.MixProject do
           "docs/application.md",
           "docs/store.md",
           "docs/encoder.md",
-          "docs/testing.md"
+          "docs/testing.md",
+          "docs/examples.md"
         ],
         main: "introduction",
         filter_modules: &library_module?/2,

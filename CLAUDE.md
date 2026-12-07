@@ -15,6 +15,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 | [docs/store.md](docs/store.md) | Migration, `init/1`, `prefix`/`context`, transaction semantics |
 | [docs/encoder.md](docs/encoder.md) | Default and custom encoders — the escape hatch for adding a field to an existing event |
 | [docs/testing.md](docs/testing.md) | The `Ariadne.Flow.Test.Gwt` given/when/then DSL for reducer tests |
+| [docs/examples.md](docs/examples.md) | What each example in `dev/flow/examples/` shows, linked to the sources on GitHub |
 
 [README.md](README.md) covers local development and the no-copyleft dependency rule.
 
