@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.12.5](https://github.com/modell-aachen/flow/compare/v0.12.4...v0.12.5) (2026-12-07)
+
+
+### Documentation
+
+* add examples guide ([f24db87](https://github.com/modell-aachen/flow/commit/f24db877cd49f58f0bc052ee140c0592b1557308))
+* describe each example in its own section ([62050b7](https://github.com/modell-aachen/flow/commit/62050b7c77d0a0ad013f99a630bb9b3dcccf0add))
+* pass an application to query and dispatch ([b04a8a9](https://github.com/modell-aachen/flow/commit/b04a8a96a9df627376283512bd8b765f8c0decff))
+* walk through the main concepts in the introduction ([609d405](https://github.com/modell-aachen/flow/commit/609d405d334a0010b13f9807482083a8b442df40))
+
 ## [0.12.4](https://github.com/modell-aachen/flow/compare/v0.12.3...v0.12.4) (2026-11-27)
 
 
