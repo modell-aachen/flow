@@ -65,7 +65,9 @@ Once the tables exist, build a store by calling `init/1`:
 ```elixir
 iex> store = Ariadne.Flow.Store.Postgres.init(repo: MyApp.Repo)
 
-iex> Ariadne.Flow.Application.query(store, course_capacity(42))
+iex> application = Ariadne.Flow.Application.new(%{store: store})
+
+iex> Ariadne.Flow.Application.query(application, course_capacity(42))
 30
 ```
 

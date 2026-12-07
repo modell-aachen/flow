@@ -7,17 +7,17 @@ An event reducer on its own only *describes* what to do. The `Ariadne.Flow.Appli
 - `catch_up/2` involves no reducer at all: it drives the configured reactors from their own checkpoints, with no events of its own. See [catching up out of band](#catching-up-out-of-band).
 - `bootstrap_reactors/2` is the narrow form of it: it starts the reactors that have never run against this store, and nothing else. See [bootstrapping reactors](#bootstrapping-reactors).
 
-The examples below assume a `store` has already been set up. The store is covered in its own section — for now you can think of it as the place where events live.
+The examples below assume an `application` built with `Ariadne.Flow.Application.new(%{store: store})`. The store is covered in its own section — for now you can think of it as the place where events live.
 
 ## Query
 
 Given a store and an event reducer, `query/2` returns the reducer's reduced value:
 
 ```elixir
-iex> Ariadne.Flow.Application.query(store, course_capacity(42))
+iex> Ariadne.Flow.Application.query(application, course_capacity(42))
 30
 
-iex> Ariadne.Flow.Application.query(store, has_room?(42))
+iex> Ariadne.Flow.Application.query(application, has_room?(42))
 true
 ```
 
@@ -60,7 +60,7 @@ end
 Dispatching the command against a store:
 
 ```elixir
-iex> Ariadne.Flow.Application.dispatch(store, subscribe_student(42, 7))
+iex> Ariadne.Flow.Application.dispatch(application, subscribe_student(42, 7))
 {:ok,
  %{
    events: [
@@ -73,7 +73,7 @@ iex> Ariadne.Flow.Application.dispatch(store, subscribe_student(42, 7))
    ]
  }}
 
-iex> Ariadne.Flow.Application.dispatch(store, subscribe_student(42, 7))
+iex> Ariadne.Flow.Application.dispatch(application, subscribe_student(42, 7))
 {:error, :course_full}
 ```
 
@@ -108,7 +108,7 @@ The third argument is a keyword list of options, all optional — the calls abov
 
 ```elixir
 iex> Ariadne.Flow.Application.dispatch(
-...>   store,
+...>   application,
 ...>   subscribe_student(42, 7),
 ...>   metadata: %{"user_id" => "alice", "trace_id" => "abc123"}
 ...> )
