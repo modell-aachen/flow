@@ -36,8 +36,12 @@ defmodule Ariadne.Flow.Store do
     module.count(config)
   end
 
-  def consume(%__MODULE__{module: module, config: config}, %StoredEventReactor{} = reactor) do
-    module.consume(config, %{reactor | query: Query.new(reactor.query)})
+  def consume(
+        %__MODULE__{module: module, config: config},
+        %StoredEventReactor{} = reactor,
+        opts \\ []
+      ) do
+    module.consume(config, %{reactor | query: Query.new(reactor.query)}, opts)
   end
 
   @doc """

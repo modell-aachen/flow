@@ -4,30 +4,21 @@ defmodule Ariadne.Flow.Store.StoredEventReactor do
   alias Ariadne.Flow.Store.SequencedRecord
 
   @enforce_keys [:name, :query, :handler]
-  defstruct [:name, :query, :handler, when_busy: :wait]
+  defstruct [:name, :query, :handler]
 
   @query_hint_only_last_event "A reactor's query cannot ask for only_last_event — every event it leaves out is checkpointed past and never delivered"
 
-  @type handler ::
-          ([SequencedRecord.t()] -> {:ok, [term()]} | {:error, [term()], term()})
-
-  @type when_busy :: :wait | :return
+  @type handler :: (SequencedRecord.t() -> {:ok, term()} | {:error, term()})
 
   @type t :: %__MODULE__{
           name: String.t(),
           query: Query.t(),
-          handler: handler(),
-          when_busy: when_busy()
+          handler: handler()
         }
 
-  def new(%{name: name, query: query, handler: handler} = attrs)
+  def new(%{name: name, query: query, handler: handler})
       when is_binary(name) and is_list(query) and is_function(handler, 1) do
-    %__MODULE__{
-      name: name,
-      query: new_query(query),
-      handler: handler,
-      when_busy: Map.get(attrs, :when_busy, :wait)
-    }
+    %__MODULE__{name: name, query: new_query(query), handler: handler}
   end
 
   defp new_query(query) do

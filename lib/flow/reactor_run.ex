@@ -37,17 +37,23 @@ defmodule Ariadne.Flow.ReactorRun do
   def execute(%__MODULE__{reactor: reactor_module}, %Store{} = store, opts \\ []) do
     reactor = reactor_module.reactor()
     around_event = around_event!(Keyword.get(opts, :around_event))
-    after_run = after_run(reactor_module, Keyword.get(opts, :after_reactor_run))
+    when_busy = when_busy!(Keyword.get(opts, :when_busy, :wait))
+
+    after_run =
+      after_run(
+        reactor_module,
+        Keyword.get(opts, :after_reactor_run),
+        Store.in_transaction?(store)
+      )
 
     stored_event_reactor =
       StoredEventReactor.new(%{
         name: reactor.name,
         query: Reactor.query(reactor),
-        handler: fn events -> run_handler(reactor, events, around_event) end,
-        when_busy: when_busy!(Keyword.get(opts, :when_busy, :wait))
+        handler: fn event -> run_handler(reactor, event, around_event) end
       })
 
-    case consume(store, stored_event_reactor, after_run) do
+    case consume(store, stored_event_reactor, after_run, when_busy) do
       %ConsumeResult{status: :busy, processed: 0} -> :busy
       result -> catch_up(store, stored_event_reactor, after_run, result)
     end
@@ -70,14 +76,18 @@ defmodule Ariadne.Flow.ReactorRun do
   def after_reactor_run!(after_reactor_run),
     do: raise(ArgumentError, @after_reactor_run_hint <> inspect(after_reactor_run))
 
-  defp after_run(reactor_module, after_reactor_run) do
+  defp after_run(reactor_module, after_reactor_run, nested?) do
     case after_reactor_run!(after_reactor_run) do
       nil -> fn _consume_result -> :ok end
-      hook -> &report_run(reactor_module, hook, &1)
+      hook -> &report_run(reactor_module, hook, nested?, &1)
     end
   end
 
-  defp report_run(_reactor_module, _hook, %ConsumeResult{processed: 0}), do: :ok
+  defp report_run(_reactor_module, _hook, _nested?, %ConsumeResult{processed: 0}), do: :ok
+  defp report_run(_reactor_module, _hook, true, %ConsumeResult{status: :raised}), do: :ok
+
+  defp report_run(reactor_module, hook, _nested?, %ConsumeResult{} = result),
+    do: report_run(reactor_module, hook, result)
 
   defp report_run(reactor_module, hook, %ConsumeResult{last_position: position, results: results}) do
     hook.(reactor_module, %{checkpoint: position, results: results})
@@ -106,49 +116,41 @@ defmodule Ariadne.Flow.ReactorRun do
 
   defp catch_up(store, %StoredEventReactor{name: name} = stored_event_reactor, after_run, result) do
     case result do
+      %ConsumeResult{
+        status: :raised,
+        failure: %{kind: kind, reason: reason, stacktrace: stacktrace}
+      } ->
+        :erlang.raise(kind, reason, stacktrace)
+
       %ConsumeResult{status: :error, last_position: position, failure: %{reason: reason}} ->
         {:error, %ReactorError{failures: [%{name: name, position: position, reason: reason}]}}
 
       %ConsumeResult{more?: true} ->
-        started = %StoredEventReactor{stored_event_reactor | when_busy: :return}
-        catch_up(store, started, after_run, consume(store, started, after_run))
+        next = consume(store, stored_event_reactor, after_run, :return)
+        catch_up(store, stored_event_reactor, after_run, next)
 
       %ConsumeResult{} ->
         :ok
     end
   end
 
-  defp consume(store, stored_event_reactor, after_run) do
-    result = Store.consume(store, stored_event_reactor)
+  defp consume(store, stored_event_reactor, after_run, when_busy) do
+    result = Store.consume(store, stored_event_reactor, when_busy: when_busy)
     after_run.(result)
     result
   end
 
   defp handle_directly(_envelope, handle), do: handle.()
 
-  defp run_handler(reactor, events, around_event) do
-    events
-    |> Enum.reduce_while({:ok, []}, fn seq, {:ok, results} ->
-      envelope = Codec.deserialize(seq)
+  defp run_handler(reactor, seq, around_event) do
+    envelope = Codec.deserialize(seq)
 
-      case handle(reactor, envelope, around_event) do
-        :ok ->
-          {:cont, {:ok, [committed(envelope, seq, nil) | results]}}
-
-        {:ok, result} ->
-          {:cont, {:ok, [committed(envelope, seq, result) | results]}}
-
-        {:error, reason} ->
-          {:halt, {:error, results, %{event: seq, reason: reason}}}
-      end
-    end)
-    |> in_position_order()
+    case handle(reactor, envelope, around_event) do
+      :ok -> {:ok, committed(envelope, seq, nil)}
+      {:ok, result} -> {:ok, committed(envelope, seq, result)}
+      {:error, reason} -> {:error, %{event: seq, reason: reason}}
+    end
   end
-
-  defp in_position_order({:ok, results}), do: {:ok, Enum.reverse(results)}
-
-  defp in_position_order({:error, results, failure}),
-    do: {:error, Enum.reverse(results), failure}
 
   defp committed(envelope, seq, result),
     do: %{envelope: envelope, position: seq.position, result: result}

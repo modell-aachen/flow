@@ -489,11 +489,28 @@ defmodule Ariadne.Flow.StoreTest do
     end
   end
 
-  describe "consume" do
+  describe "consume delivery" do
     @item_added [%{types: ["ItemAdded"]}]
 
-    test "returns empty result when there are no matching events", %{store: store} do
-      handler = fn _events -> {:ok, []} end
+    test "hands the handler each matching event in position order and reports its results",
+         %{store: store} do
+      first = append_position!(store, "ItemAdded")
+      append!(store, "ItemRemoved")
+      second = append_position!(store, "ItemAdded")
+
+      assert %ConsumeResult{
+               status: :ok,
+               processed: 2,
+               results: [{:handled, ^first}, {:handled, ^second}],
+               last_position: ^second,
+               more?: false,
+               failure: nil
+             } = consume(store, "echo", &{:ok, {:handled, &1.position}})
+    end
+
+    test "hands the handler nothing and writes no checkpoint when no event matches",
+         %{store: store} do
+      append!(store, "ItemRemoved")
 
       assert %ConsumeResult{
                status: :ok,
@@ -502,126 +519,28 @@ defmodule Ariadne.Flow.StoreTest do
                last_position: 0,
                more?: false,
                failure: nil
-             } =
-               Store.consume(
-                 store,
-                 StoredEventReactor.new(%{name: "echo", query: @item_added, handler: handler})
-               )
+             } = consume(store, "echo", recording_handler(self(), "echo"))
+
+      refute_received {:got, "echo", _}
+      assert Store.checkpoint(store, "echo") == nil
     end
 
-    test "delivers all matching events to the handler in order", %{store: store} do
+    test "resumes after the last event it committed, handing nothing over twice",
+         %{store: store} do
       append!(store, "ItemAdded")
-      append!(store, "ItemAdded")
-      append!(store, "ItemAdded")
-
-      handler = recording_handler(self(), "echo")
-
-      assert %ConsumeResult{
-               status: :ok,
-               processed: 3,
-               last_position: last_position,
-               more?: false
-             } =
-               Store.consume(
-                 store,
-                 StoredEventReactor.new(%{name: "echo", query: @item_added, handler: handler})
-               )
-
-      assert last_position > 0
-
-      assert_received {:got, "echo", %SequencedRecord{position: p1}}
-      assert_received {:got, "echo", %SequencedRecord{position: p2}}
-      assert_received {:got, "echo", %SequencedRecord{position: p3}}
-      assert p1 < p2
-      assert p2 < p3
-    end
-
-    test "reports the handler's result for each event it got through", %{store: store} do
-      first = append_position!(store, "ItemAdded")
       second = append_position!(store, "ItemAdded")
+      handler = &{:ok, &1.position}
 
-      handler = fn events -> {:ok, Enum.map(events, &{:handled, &1.position})} end
+      assert %ConsumeResult{processed: 2, last_position: ^second} =
+               consume(store, "echo", handler)
 
-      assert %ConsumeResult{processed: 2, results: [{:handled, ^first}, {:handled, ^second}]} =
-               Store.consume(
-                 store,
-                 StoredEventReactor.new(%{name: "echo", query: @item_added, handler: handler})
-               )
-    end
+      assert %ConsumeResult{status: :ok, processed: 0, last_position: ^second} =
+               consume(store, "echo", handler)
 
-    test "normalises the reactor's query before dispatching to the backend", %{store: store} do
-      append!(store, "ItemAdded")
+      third = append_position!(store, "ItemAdded")
 
-      handler = recording_handler(self(), "echo")
-
-      raw_query_reactor = %StoredEventReactor{
-        name: "echo",
-        query: [%{types: ["ItemAdded"]}],
-        handler: handler
-      }
-
-      assert %ConsumeResult{status: :ok, processed: 1} = Store.consume(store, raw_query_reactor)
-
-      assert_received {:got, "echo", %SequencedRecord{record: %Record{type: "ItemAdded"}}}
-    end
-
-    test "skips events that do not match the query", %{store: store} do
-      append!(store, "ItemAdded")
-      append!(store, "ItemRemoved")
-      append!(store, "ItemAdded")
-
-      handler = recording_handler(self(), "echo")
-
-      assert %ConsumeResult{status: :ok, processed: 2, more?: false} =
-               Store.consume(
-                 store,
-                 StoredEventReactor.new(%{name: "echo", query: @item_added, handler: handler})
-               )
-
-      assert_received {:got, "echo", %SequencedRecord{record: %Record{type: "ItemAdded"}}}
-      assert_received {:got, "echo", %SequencedRecord{record: %Record{type: "ItemAdded"}}}
-      refute_received {:got, "echo", %SequencedRecord{record: %Record{type: "ItemRemoved"}}}
-    end
-
-    test "resumes from the last position on subsequent advances", %{store: store} do
-      append!(store, "ItemAdded")
-      append!(store, "ItemAdded")
-
-      handler = recording_handler(self(), "echo")
-
-      assert %ConsumeResult{processed: 2, last_position: first_last} =
-               Store.consume(
-                 store,
-                 StoredEventReactor.new(%{name: "echo", query: @item_added, handler: handler})
-               )
-
-      append!(store, "ItemAdded")
-
-      assert %ConsumeResult{processed: 1, last_position: second_last} =
-               Store.consume(
-                 store,
-                 StoredEventReactor.new(%{name: "echo", query: @item_added, handler: handler})
-               )
-
-      assert second_last > first_last
-    end
-
-    test "consuming again after draining returns nothing", %{store: store} do
-      append!(store, "ItemAdded")
-
-      handler = recording_handler(self(), "echo")
-
-      assert %ConsumeResult{processed: 1} =
-               Store.consume(
-                 store,
-                 StoredEventReactor.new(%{name: "echo", query: @item_added, handler: handler})
-               )
-
-      assert %ConsumeResult{status: :ok, processed: 0, more?: false} =
-               Store.consume(
-                 store,
-                 StoredEventReactor.new(%{name: "echo", query: @item_added, handler: handler})
-               )
+      assert %ConsumeResult{processed: 1, results: [^third], last_position: ^third} =
+               consume(store, "echo", handler)
     end
 
     test "starts after the reactor's initialized checkpoint", %{store: store} do
@@ -631,144 +550,41 @@ defmodule Ariadne.Flow.StoreTest do
 
       Store.init_checkpoints(store, [%{name: "echo", position: second}])
 
-      handler = recording_handler(self(), "echo")
-
-      assert %ConsumeResult{status: :ok, processed: 1, more?: false} =
-               Store.consume(
-                 store,
-                 StoredEventReactor.new(%{name: "echo", query: @item_added, handler: handler})
-               )
-
-      assert_received {:got, "echo", %SequencedRecord{position: ^third}}
-      refute_received {:got, "echo", %SequencedRecord{position: ^second}}
+      assert %ConsumeResult{status: :ok, processed: 1, results: [^third]} =
+               consume(store, "echo", &{:ok, &1.position})
     end
 
     test "starts at the origin for a reactor nobody ever initialized", %{store: store} do
       first = append_position!(store, "ItemAdded")
 
-      handler = recording_handler(self(), "echo")
-
-      assert %ConsumeResult{processed: 1} =
-               Store.consume(
-                 store,
-                 StoredEventReactor.new(%{name: "echo", query: @item_added, handler: handler})
-               )
-
-      assert_received {:got, "echo", %SequencedRecord{position: ^first}}
+      assert %ConsumeResult{processed: 1, results: [^first]} =
+               consume(store, "echo", &{:ok, &1.position})
     end
 
-    test "isolates positions across reactor names", %{store: store} do
+    test "normalises the reactor's query before dispatching to the backend", %{store: store} do
       append!(store, "ItemAdded")
-      append!(store, "ItemAdded")
 
-      handler = recording_handler(self(), "any")
+      raw_query_reactor = %StoredEventReactor{
+        name: "echo",
+        query: [%{types: ["ItemAdded"]}],
+        handler: recording_handler(self(), "echo")
+      }
 
-      assert %ConsumeResult{processed: 2} =
-               Store.consume(
-                 store,
-                 StoredEventReactor.new(%{name: "alpha", query: @item_added, handler: handler})
-               )
+      assert %ConsumeResult{status: :ok, processed: 1} = Store.consume(store, raw_query_reactor)
 
-      assert %ConsumeResult{processed: 2} =
-               Store.consume(
-                 store,
-                 StoredEventReactor.new(%{name: "beta", query: @item_added, handler: handler})
-               )
-    end
-
-    test "halts at the first error and persists position up to the last successful event",
-         %{store: store} do
-      append!(store, "ItemAdded", ["id:1"])
-      append!(store, "ItemAdded", ["id:0"])
-      append!(store, "ItemAdded", ["id:2"])
-
-      failing_handler = fn events ->
-        case Enum.split_while(events, &("id:0" not in &1.record.tags)) do
-          {handled, [failing | _rest]} ->
-            {:error, Enum.map(handled, & &1.position),
-             %{event: failing, reason: :zero_not_allowed}}
-
-          {handled, []} ->
-            {:ok, Enum.map(handled, & &1.position)}
-        end
-      end
-
-      assert %ConsumeResult{
-               status: :error,
-               processed: 1,
-               results: [first_position],
-               last_position: last_position,
-               more?: false,
-               failure: %{
-                 event: %SequencedRecord{record: %Record{tags: ["id:0"]}},
-                 reason: :zero_not_allowed
-               }
-             } =
-               Store.consume(
-                 store,
-                 StoredEventReactor.new(%{
-                   name: "rejects-zero",
-                   query: @item_added,
-                   handler: failing_handler
-                 })
-               )
-
-      assert last_position == first_position
-
-      success_handler = fn events -> {:ok, Enum.map(events, & &1.position)} end
-
-      assert %ConsumeResult{status: :ok, processed: 2, more?: false} =
-               Store.consume(
-                 store,
-                 StoredEventReactor.new(%{
-                   name: "rejects-zero",
-                   query: @item_added,
-                   handler: success_handler
-                 })
-               )
+      assert_received {:got, "echo", %SequencedRecord{record: %Record{type: "ItemAdded"}}}
     end
 
     test "consumes in batches and reports more? when the batch is full", %{store: store} do
       batch_size = 100
       Enum.each(1..(batch_size + 5), fn _ -> append!(store, "ItemAdded") end)
-
-      handler = fn events -> {:ok, Enum.map(events, & &1.position)} end
+      handler = &{:ok, &1.position}
 
       assert %ConsumeResult{status: :ok, processed: ^batch_size, more?: true} =
-               Store.consume(
-                 store,
-                 StoredEventReactor.new(%{name: "batched", query: @item_added, handler: handler})
-               )
+               consume(store, "batched", handler)
 
       assert %ConsumeResult{status: :ok, processed: 5, more?: false} =
-               Store.consume(
-                 store,
-                 StoredEventReactor.new(%{name: "batched", query: @item_added, handler: handler})
-               )
-    end
-
-    test "passes the matching events to the handler only", %{store: store} do
-      append!(store, "ItemRemoved")
-      append!(store, "ItemAdded")
-      append!(store, "ItemRemoved")
-      append!(store, "ItemAdded")
-
-      capturing_handler = fn events ->
-        Enum.each(events, fn seq -> send(self(), {:saw, seq.record.type}) end)
-        {:ok, Enum.map(events, & &1.position)}
-      end
-
-      assert %ConsumeResult{processed: 2} =
-               Store.consume(
-                 store,
-                 StoredEventReactor.new(%{
-                   name: "filtered",
-                   query: @item_added,
-                   handler: capturing_handler
-                 })
-               )
-
-      refute_received {:saw, "ItemRemoved"}
+               consume(store, "batched", handler)
     end
 
     test "runs the handler where it can reach the store it is consuming from",
@@ -776,91 +592,87 @@ defmodule Ariadne.Flow.StoreTest do
       position = append_position!(store, "ItemAdded")
       test_pid = self()
 
-      reaching_handler = fn events ->
+      reaching_handler = fn event ->
         send(test_pid, {:read, Store.read(store, @item_added)})
         send(test_pid, {:checkpoint, Store.checkpoint(store, "reaching")})
         send(test_pid, {:in_transaction?, Store.in_transaction?(store)})
         append!(store, "ItemAdded")
 
-        {:ok, Enum.map(events, & &1.position)}
+        {:ok, event.position}
       end
 
       assert %ConsumeResult{status: :ok, processed: 1, last_position: ^position} =
-               Store.consume(
-                 store,
-                 StoredEventReactor.new(%{
-                   name: "reaching",
-                   query: @item_added,
-                   handler: reaching_handler
-                 })
-               )
+               consume(store, "reaching", reaching_handler)
 
       assert_received {:read, %{events: [%SequencedRecord{position: ^position}]}}
       assert_received {:checkpoint, nil}
       assert_received {:in_transaction?, true}
       assert Store.checkpoint(store, "reaching") == position
     end
+  end
 
-    test "leaves the reactor and everything the handler wrote behind when it raises",
+  describe "consume failures" do
+    test "halts at the first error and persists position up to the last successful event",
          %{store: store} do
-      append!(store, "ItemAdded")
+      first = append_position!(store, "ItemAdded", ["id:1"])
+      append!(store, "ItemAdded", ["id:0"])
+      append!(store, "ItemAdded", ["id:2"])
 
-      raising_handler = fn _events ->
-        append!(store, "ItemAdded")
-        raise "boom"
+      failing_handler = fn event ->
+        if "id:0" in event.record.tags,
+          do: {:error, %{event: event, reason: :zero_not_allowed}},
+          else: {:ok, event.position}
       end
 
-      reactor =
-        StoredEventReactor.new(%{
-          name: "raising",
-          query: @item_added,
-          handler: raising_handler
-        })
+      assert %ConsumeResult{
+               status: :error,
+               processed: 1,
+               results: [^first],
+               last_position: ^first,
+               more?: false,
+               failure: %{
+                 event: %SequencedRecord{record: %Record{tags: ["id:0"]}},
+                 reason: :zero_not_allowed
+               }
+             } = consume(store, "rejects-zero", failing_handler)
 
-      assert_raise RuntimeError, "boom", fn -> Store.consume(store, reactor) end
-
-      assert Store.checkpoint(store, "raising") == nil
-      assert %{events: [%SequencedRecord{}]} = Store.read(store, @item_added)
+      assert %ConsumeResult{status: :ok, processed: 2, more?: false} =
+               consume(store, "rejects-zero", &{:ok, &1.position})
     end
 
-    test "commits each event with its checkpoint, keeping those before one that raises",
+    test "returns a raise with the events committed before it, rolling back the raising event's writes",
          %{store: store} do
-      append!(store, "ItemAdded")
+      first = append_position!(store, "ItemAdded")
       second = append_position!(store, "ItemAdded")
-      append!(store, "ItemAdded")
+      third = append_position!(store, "ItemAdded")
 
-      raising_after_second = fn events ->
-        if Enum.any?(events, &(&1.position > second)), do: raise("boom")
-        {:ok, Enum.map(events, & &1.position)}
+      raising_at_third = fn event ->
+        if event.position == third do
+          append!(store, "ItemAdded")
+          raise "boom"
+        end
+
+        {:ok, event.position}
       end
 
-      reactor =
-        StoredEventReactor.new(%{
-          name: "raising-third",
-          query: @item_added,
-          handler: raising_after_second
-        })
+      assert %ConsumeResult{
+               status: :raised,
+               processed: 2,
+               results: [^first, ^second],
+               last_position: ^second,
+               failure: %{
+                 kind: :error,
+                 reason: %RuntimeError{message: "boom"},
+                 stacktrace: [_ | _]
+               }
+             } = consume(store, "raising", raising_at_third)
 
-      assert_raise RuntimeError, "boom", fn -> Store.consume(store, reactor) end
-
-      assert Store.checkpoint(store, "raising-third") == second
+      assert Store.checkpoint(store, "raising") == second
+      assert %{events: [_, _, _]} = Store.read(store, @item_added)
     end
+  end
 
-    test "hands the handler nothing and writes no checkpoint when nothing is left",
-         %{store: store} do
-      append!(store, "ItemRemoved")
-      handler = recording_handler(self(), "drained")
-
-      assert %ConsumeResult{status: :ok, processed: 0, last_position: 0} =
-               Store.consume(
-                 store,
-                 StoredEventReactor.new(%{name: "drained", query: @item_added, handler: handler})
-               )
-
-      refute_received {:got, "drained", _}
-      assert Store.checkpoint(store, "drained") == nil
-    end
-
+  describe "consume concurrency" do
     test "reports a reactor another consume holds as busy when asked to return",
          %{store: store} do
       name = unique_name("busy")
@@ -873,16 +685,7 @@ defmodule Ariadne.Flow.StoreTest do
                results: [],
                last_position: 0,
                more?: false
-             } =
-               Store.consume(
-                 store,
-                 StoredEventReactor.new(%{
-                   name: name,
-                   query: @item_added,
-                   handler: recording_handler(self(), name),
-                   when_busy: :return
-                 })
-               )
+             } = consume(store, name, recording_handler(self(), name), when_busy: :return)
 
       refute_received {:got, ^name, _}
       release(holder)
@@ -893,17 +696,7 @@ defmodule Ariadne.Flow.StoreTest do
       position = append_position!(store, "ItemAdded")
       holder = hold_reactor(store, name)
 
-      waiter =
-        async_on_store(store, fn ->
-          Store.consume(
-            store,
-            StoredEventReactor.new(%{
-              name: name,
-              query: @item_added,
-              handler: fn events -> {:ok, Enum.map(events, & &1.position)} end
-            })
-          )
-        end)
+      waiter = async_on_store(store, fn -> consume(store, name, &{:ok, &1.position}) end)
 
       assert Task.yield(waiter, 100) == nil
       release(holder)
@@ -925,28 +718,14 @@ defmodule Ariadne.Flow.StoreTest do
 
       gated =
         async_on_shared_store(shared, fn ->
-          Store.consume(
-            shared,
-            StoredEventReactor.new(%{
-              name: name,
-              query: @item_added,
-              handler: holding_at(test_pid, first, recording_handler(test_pid, :gated))
-            })
-          )
+          consume(shared, name, holding_at(test_pid, first, recording_handler(test_pid, :gated)))
         end)
 
       assert_receive :holding
 
       waiting =
         async_on_shared_store(shared, fn ->
-          Store.consume(
-            shared,
-            StoredEventReactor.new(%{
-              name: name,
-              query: @item_added,
-              handler: recording_handler(test_pid, :waiting)
-            })
-          )
+          consume(shared, name, recording_handler(test_pid, :waiting))
         end)
 
       refute_receive {:got, _, _}, 100
@@ -966,8 +745,6 @@ defmodule Ariadne.Flow.StoreTest do
   end
 
   describe "checkpoint/2" do
-    @checkpoint_query [%{types: ["ItemAdded"]}]
-
     test "is nil for a reactor that has never run", %{store: store} do
       assert Store.checkpoint(store, "echo") == nil
     end
@@ -976,49 +753,47 @@ defmodule Ariadne.Flow.StoreTest do
       append!(store, "ItemAdded")
       position = append_position!(store, "ItemAdded")
 
-      consume!(store, "echo", @checkpoint_query)
+      consume!(store, "echo")
 
       assert Store.checkpoint(store, "echo") == position
     end
 
     test "advances as the reactor consumes newly appended events", %{store: store} do
       first = append_position!(store, "ItemAdded")
-      consume!(store, "echo", @checkpoint_query)
+      consume!(store, "echo")
       assert Store.checkpoint(store, "echo") == first
 
       second = append_position!(store, "ItemAdded")
-      consume!(store, "echo", @checkpoint_query)
+      consume!(store, "echo")
 
       assert Store.checkpoint(store, "echo") == second
     end
 
     test "stays put on events the reactor's query does not match", %{store: store} do
       position = append_position!(store, "ItemAdded")
-      consume!(store, "echo", @checkpoint_query)
+      consume!(store, "echo")
 
       append!(store, "ItemRemoved")
-      consume!(store, "echo", @checkpoint_query)
+      consume!(store, "echo")
 
       assert Store.checkpoint(store, "echo") == position
     end
 
     test "is kept per reactor name", %{store: store} do
       append!(store, "ItemAdded")
-      consume!(store, "echo", @checkpoint_query)
+      consume!(store, "echo")
 
       assert Store.checkpoint(store, "other") == nil
     end
 
     test "is not written by a run that consumed nothing", %{store: store} do
-      consume!(store, "echo", @checkpoint_query)
+      consume!(store, "echo")
 
       assert Store.checkpoint(store, "echo") == nil
     end
   end
 
   describe "init_checkpoints/2" do
-    @checkpoint_query [%{types: ["ItemAdded"]}]
-
     test "gives a reactor that has none the checkpoint it was declared at", %{store: store} do
       assert ["echo"] = Store.init_checkpoints(store, [%{name: "echo", position: 7}])
 
@@ -1069,7 +844,7 @@ defmodule Ariadne.Flow.StoreTest do
     # arriving after the reactor has moved on must not drag it back.
     test "leaves a reactor that already has a checkpoint where it stands", %{store: store} do
       position = append_position!(store, "ItemAdded")
-      consume!(store, "echo", @checkpoint_query)
+      consume!(store, "echo")
 
       assert [] = Store.init_checkpoints(store, [%{name: "echo", position: 0}])
 
@@ -1213,22 +988,21 @@ defmodule Ariadne.Flow.StoreTest do
       Enum.map(51..100, &%{types: ["SeatTaken"], tags: ["person:#{&1}", "role:#{&1}"]})
   end
 
-  defp consume!(store, name, query) do
-    %ConsumeResult{} =
-      Store.consume(
-        store,
-        StoredEventReactor.new(%{
-          name: name,
-          query: query,
-          handler: fn events -> {:ok, Enum.map(events, & &1.position)} end
-        })
-      )
+  defp consume!(store, name),
+    do: %ConsumeResult{} = consume(store, name, &{:ok, &1.position})
+
+  defp consume(store, name, handler, opts \\ []) do
+    Store.consume(
+      store,
+      StoredEventReactor.new(%{name: name, query: @item_added, handler: handler}),
+      opts
+    )
   end
 
   defp recording_handler(target_pid, name) do
-    fn events ->
-      Enum.each(events, &send(target_pid, {:got, name, &1}))
-      {:ok, Enum.map(events, & &1.position)}
+    fn event ->
+      send(target_pid, {:got, name, event})
+      {:ok, event.position}
     end
   end
 
@@ -1244,10 +1018,10 @@ defmodule Ariadne.Flow.StoreTest do
           StoredEventReactor.new(%{
             name: name,
             query: @item_added,
-            handler: fn events ->
+            handler: fn event ->
               send(test_pid, :holding)
               await_release()
-              {:ok, Enum.map(events, & &1.position)}
+              {:ok, event.position}
             end
           })
         )
@@ -1305,9 +1079,9 @@ defmodule Ariadne.Flow.StoreTest do
   defp async_on_shared_store(store, fun), do: Task.async(fn -> on_shared_store(store, fun) end)
 
   defp holding_at(test_pid, position, handler) do
-    fn [event] = events ->
+    fn event ->
       if event.position == position, do: hold(test_pid)
-      handler.(events)
+      handler.(event)
     end
   end
 
