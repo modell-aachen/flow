@@ -10,7 +10,7 @@ defmodule AriadneFlow.MixProject do
   def project do
     [
       app: :ariadne_flow,
-      version: "0.12.5",
+      version: "0.13.0",
       elixir: "~> 1.18",
       elixirc_paths: elixirc_paths(Mix.env()),
       start_permanent: Mix.env() == :prod,
