@@ -233,25 +233,20 @@ defmodule Ariadne.Flow.Store.Postgres do
 
   defp consume_next(
          %__MODULE__{repo: repo} = config,
-         %StoredEventReactor{name: name, query: query, handler: handler},
+         %StoredEventReactor{name: name} = reactor,
          when_busy
        ) do
     {:ok, outcome} =
       repo.transaction(fn ->
         if lock_checkpoint(config, name, when_busy) do
-          prior_position = checkpoint(config, name) || 0
-
-          %{events: events} =
-            read(config, query, after: prior_position, limit: Consumption.lookahead())
-
-          Consumption.next(
-            events,
-            prior_position,
-            handler,
+          Consumption.step(
+            __MODULE__,
+            config,
+            reactor,
             &write_checkpoint_position(config, name, &1)
           )
         else
-          {:busy, checkpoint(config, name) || 0}
+          Consumption.busy_outcome(__MODULE__, config, reactor)
         end
       end)
 
