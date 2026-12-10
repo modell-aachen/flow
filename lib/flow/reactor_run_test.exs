@@ -104,6 +104,34 @@ defmodule Ariadne.Flow.ReactorRunTest do
     end
   end
 
+  defmodule GatedReactor do
+    alias Ariadne.Flow.Reactor
+    alias Ariadne.Flow.ReactorRunTest.CountEvent
+
+    def reactor do
+      Reactor.new(%{name: "gated", filter: %{types: [CountEvent]}}, fn event, metadata ->
+        pass_gate()
+        send(Process.get(:inbox), {:got, "gated", event, metadata})
+        :ok
+      end)
+    end
+
+    defp pass_gate do
+      case Process.delete(:gate) do
+        nil -> :ok
+        gate -> hold(gate)
+      end
+    end
+
+    defp hold(gate) do
+      send(gate, {:gated, self()})
+
+      receive do
+        :open -> :ok
+      end
+    end
+  end
+
   # Module reactors cannot close over the test pid, so they report back through the
   # :inbox of the process their handler runs in — the one driving the store.
   defp inbox_store do
@@ -343,6 +371,86 @@ defmodule Ariadne.Flow.ReactorRunTest do
     end
   end
 
+  describe "execute/3 with :when_busy" do
+    test "returns busy without handling an event when asked to and another run holds the reactor" do
+      store = inbox_store()
+      Store.append(store, [count_store_event(1)])
+      test_pid = self()
+      holder = Task.async(fn -> gated_run(store, test_pid) end)
+      assert_receive {:gated, gated_pid}
+
+      assert :busy = ReactorRun.execute(run(GatedReactor), store, when_busy: :return)
+      refute_received {:got, "gated", _, _}
+
+      send(gated_pid, :open)
+      assert :ok = Task.await(holder)
+    end
+
+    test "waits for another run holding the reactor by default" do
+      store = inbox_store()
+      Store.append(store, [count_store_event(1)])
+      test_pid = self()
+      holder = Task.async(fn -> gated_run(store, test_pid) end)
+      assert_receive {:gated, gated_pid}
+
+      waiter = Task.async(fn -> ReactorRun.execute(run(GatedReactor), store) end)
+      assert Task.yield(waiter, 50) == nil
+
+      send(gated_pid, :open)
+      assert :ok = Task.await(holder)
+      assert :ok = Task.await(waiter)
+    end
+
+    test "ends a run that lost the reactor after committing an event as ok, reporting that event to the hook" do
+      store = inbox_store()
+
+      {:ok, %{events: events}} = Store.append(store, Enum.map(1..3, &count_store_event/1))
+      [first, second, third] = Enum.map(events, & &1.position)
+      test_pid = self()
+
+      gated =
+        Task.async(fn ->
+          Process.put(:inbox, test_pid)
+          Process.put(:gate, test_pid)
+
+          ReactorRun.execute(run(GatedReactor), store,
+            when_busy: :return,
+            after_reactor_run: report_after_run_to(test_pid)
+          )
+        end)
+
+      assert_receive {:gated, gated_pid}
+
+      waiting =
+        Task.async(fn ->
+          Process.put(:inbox, test_pid)
+          ReactorRun.execute(run(GatedReactor), store)
+        end)
+
+      refute_receive {:got, "gated", _, _}, 50
+      send(gated_pid, :open)
+
+      assert :ok = Task.await(gated)
+      assert :ok = Task.await(waiting)
+
+      assert_received {:after_run, GatedReactor,
+                       %{checkpoint: ^first, results: [%{position: ^first}]}}
+
+      refute_received {:after_run, _, _}
+
+      assert [first, second, third] == received_positions("gated")
+      assert Store.checkpoint(store, "gated") == third
+    end
+
+    test "refuses a when_busy that is neither :wait nor :return" do
+      store = inbox_store()
+
+      assert_raise ArgumentError, ~r/:when_busy/, fn ->
+        ReactorRun.execute(run(CountsReactor), store, when_busy: :skip)
+      end
+    end
+  end
+
   describe "execute/3 with :around_event" do
     test "handles each event inside around_event, which is handed that event's envelope" do
       store = inbox_store()
@@ -553,10 +661,24 @@ defmodule Ariadne.Flow.ReactorRunTest do
     on_exit(fn -> :telemetry.detach(handler) end)
   end
 
-  defp report_after_run do
-    inbox = self()
+  defp report_after_run, do: report_after_run_to(self())
 
+  defp report_after_run_to(inbox) do
     fn reactor_module, run -> send(inbox, {:after_run, reactor_module, run}) end
+  end
+
+  defp gated_run(store, gate) do
+    Process.put(:inbox, self())
+    Process.put(:gate, gate)
+    ReactorRun.execute(run(GatedReactor), store)
+  end
+
+  defp received_positions(name) do
+    receive do
+      {:got, ^name, _event, %{position: position}} -> [position | received_positions(name)]
+    after
+      0 -> []
+    end
   end
 
   defp event_results(results),

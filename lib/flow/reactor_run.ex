@@ -12,6 +12,7 @@ defmodule Ariadne.Flow.ReactorRun do
   defstruct [:reactor, metadata: %{}]
 
   @around_event_hint ":around_event must be a function of the event's envelope and a zero-arity function handling it, got: "
+  @when_busy_hint ":when_busy must be :wait or :return, got: "
   @after_reactor_run_hint ":after_reactor_run must be a function of the reactor module and a map of the checkpoint its run saved and the results of the events it committed, got: "
 
   def new(%{reactor: reactor_module} = attrs) do
@@ -42,10 +43,14 @@ defmodule Ariadne.Flow.ReactorRun do
       StoredEventReactor.new(%{
         name: reactor.name,
         query: Reactor.query(reactor),
-        handler: fn events -> run_handler(reactor, events, around_event) end
+        handler: fn events -> run_handler(reactor, events, around_event) end,
+        when_busy: when_busy!(Keyword.get(opts, :when_busy, :wait))
       })
 
-    catch_up(store, stored_event_reactor, after_run)
+    case consume(store, stored_event_reactor, after_run) do
+      %ConsumeResult{status: :busy, processed: 0} -> :busy
+      result -> catch_up(store, stored_event_reactor, after_run, result)
+    end
   end
 
   def around_event!(nil), do: &handle_directly/2
@@ -53,6 +58,9 @@ defmodule Ariadne.Flow.ReactorRun do
 
   def around_event!(around_event),
     do: raise(ArgumentError, @around_event_hint <> inspect(around_event))
+
+  def when_busy!(when_busy) when when_busy in [:wait, :return], do: when_busy
+  def when_busy!(when_busy), do: raise(ArgumentError, @when_busy_hint <> inspect(when_busy))
 
   def after_reactor_run!(nil), do: nil
 
@@ -96,20 +104,24 @@ defmodule Ariadne.Flow.ReactorRun do
     end)
   end
 
-  defp catch_up(store, %StoredEventReactor{name: name} = stored_event_reactor, after_run) do
-    result = Store.consume(store, stored_event_reactor)
-    after_run.(result)
-
+  defp catch_up(store, %StoredEventReactor{name: name} = stored_event_reactor, after_run, result) do
     case result do
       %ConsumeResult{status: :error, last_position: position, failure: %{reason: reason}} ->
         {:error, %ReactorError{failures: [%{name: name, position: position, reason: reason}]}}
 
       %ConsumeResult{more?: true} ->
-        catch_up(store, stored_event_reactor, after_run)
+        started = %StoredEventReactor{stored_event_reactor | when_busy: :return}
+        catch_up(store, started, after_run, consume(store, started, after_run))
 
       %ConsumeResult{} ->
         :ok
     end
+  end
+
+  defp consume(store, stored_event_reactor, after_run) do
+    result = Store.consume(store, stored_event_reactor)
+    after_run.(result)
+    result
   end
 
   defp handle_directly(_envelope, handle), do: handle.()

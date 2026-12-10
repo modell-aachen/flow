@@ -44,23 +44,10 @@ defmodule Ariadne.Flow.Store.InMemory do
   end
 
   # The handler runs in the calling process rather than in the agent callback, so it can
-  # reach the store it is consuming from — read it, append to it, dispatch into it. The
-  # per-reactor lock around it is the in-memory equivalent of the advisory lock the
-  # Postgres backend holds for the length of its consume transaction.
+  # reach the store it is consuming from — read it, append to it, dispatch into it.
   @impl Backend
-  def consume(agent, %StoredEventReactor{name: name, handler: handler} = reactor) do
-    holding_consume_lock(agent, name, fn ->
-      transaction(agent, fn ->
-        {prior_position, events} =
-          Agent.get(agent, &State.unconsumed(&1, reactor, @batch_size + 1))
-
-        {batch, more_in_store?} = Consumption.split(events, @batch_size)
-        {result, new_position} = Consumption.run(batch, prior_position, more_in_store?, handler)
-        Agent.update(agent, &State.put_checkpoint(&1, name, new_position))
-
-        result
-      end)
-    end)
+  def consume(agent, %StoredEventReactor{when_busy: when_busy} = reactor) do
+    Consumption.run(@batch_size, when_busy, &consume_next(agent, reactor, &1))
   end
 
   @impl Backend
@@ -109,44 +96,67 @@ defmodule Ariadne.Flow.Store.InMemory do
     end
   end
 
-  # Held per reactor name, and re-entered rather than waited on by the process already
-  # holding it — a handler consuming its own reactor again would otherwise wait forever.
-  defp holding_consume_lock(agent, name, fun) do
-    key = consume_lock_key(agent, name)
-
-    if Process.get(key, false) do
-      fun.()
-    else
-      lock_consume(agent, name)
-      Process.put(key, true)
-
-      try do
-        fun.()
-      after
-        Process.delete(key)
-        unlock_consume(agent, name)
-      end
+  defp consume_next(agent, %StoredEventReactor{name: name} = reactor, when_busy) do
+    case holding_consume_lock(agent, name, when_busy, fn -> consume_locked(agent, reactor) end) do
+      :busy -> {:busy, checkpoint(agent, name) || 0}
+      outcome -> outcome
     end
   end
 
-  defp lock_consume(agent, name) do
+  defp consume_locked(agent, %StoredEventReactor{name: name, handler: handler} = reactor) do
+    transaction(agent, fn ->
+      {prior_position, events} =
+        Agent.get(agent, &State.unconsumed(&1, reactor, Consumption.lookahead()))
+
+      Consumption.next(events, prior_position, handler, &put_checkpoint(agent, name, &1))
+    end)
+  end
+
+  defp put_checkpoint(agent, name, position),
+    do: Agent.update(agent, &State.put_checkpoint(&1, name, position))
+
+  # Held per reactor name, and re-entered rather than waited on by the process already
+  # holding it — a handler consuming its own reactor again would otherwise wait forever.
+  defp holding_consume_lock(agent, name, when_busy, fun) do
+    key = consume_lock_key(agent, name)
+
+    cond do
+      Process.get(key, false) -> fun.()
+      lock_consume(agent, name, when_busy) == :busy -> :busy
+      true -> holding_acquired_lock(agent, name, key, fun)
+    end
+  end
+
+  defp holding_acquired_lock(agent, name, key, fun) do
+    Process.put(key, true)
+
+    try do
+      fun.()
+    after
+      Process.delete(key)
+      unlock_consume(agent, name)
+    end
+  end
+
+  defp lock_consume(agent, name, when_busy) do
     # The callback runs in the agent, so the process taking the lock has to be named here.
     caller = self()
 
-    case Agent.get_and_update(agent, &State.lock_consume(&1, name, caller)) do
-      :ok ->
-        :ok
-
-      {:wait, holder} ->
-        await_unlock(agent, name, Process.monitor(holder))
-        lock_consume(agent, name)
+    case Agent.get_and_update(agent, &State.lock_consume(&1, name, caller, when_busy)) do
+      :ok -> :ok
+      :busy -> :busy
+      {:wait, holder} -> await_lock(agent, name, Process.monitor(holder))
     end
   end
 
-  defp await_unlock(agent, name, monitor_ref) do
+  defp await_lock(agent, name, monitor_ref) do
     receive do
-      {@unlocked, ^agent, ^name} -> Process.demonitor(monitor_ref, [:flush])
-      {:DOWN, ^monitor_ref, :process, _holder, _reason} -> :ok
+      {@unlocked, ^agent, ^name} ->
+        Process.demonitor(monitor_ref, [:flush])
+        lock_consume(agent, name, :wait)
+
+      {:DOWN, ^monitor_ref, :process, _holder, _reason} ->
+        lock_consume(agent, name, :wait)
     end
   end
 

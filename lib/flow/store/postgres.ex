@@ -165,26 +165,8 @@ defmodule Ariadne.Flow.Store.Postgres do
   end
 
   @impl Backend
-  def consume(%__MODULE__{repo: repo} = config, %StoredEventReactor{
-        name: name,
-        query: query,
-        handler: handler
-      }) do
-    {:ok, result} =
-      repo.transaction(fn ->
-        lock_checkpoint!(repo, config.prefix, config.context, name)
-
-        prior_position = checkpoint(config, name) || 0
-
-        %{events: events} = read(config, query, after: prior_position, limit: @batch_size + 1)
-
-        {batch, more_in_store?} = Consumption.split(events, @batch_size)
-        {result, new_position} = Consumption.run(batch, prior_position, more_in_store?, handler)
-        write_checkpoint_position(config, name, new_position)
-        result
-      end)
-
-    result
+  def consume(%__MODULE__{} = config, %StoredEventReactor{when_busy: when_busy} = reactor) do
+    Consumption.run(@batch_size, when_busy, &consume_next(config, reactor, &1))
   end
 
   @impl Backend
@@ -247,6 +229,33 @@ defmodule Ariadne.Flow.Store.Postgres do
       :crypto.hash(:sha256, Enum.map_join(parts, &"#{byte_size(&1)}:#{&1}"))
 
     key
+  end
+
+  defp consume_next(
+         %__MODULE__{repo: repo} = config,
+         %StoredEventReactor{name: name, query: query, handler: handler},
+         when_busy
+       ) do
+    {:ok, outcome} =
+      repo.transaction(fn ->
+        if lock_checkpoint(config, name, when_busy) do
+          prior_position = checkpoint(config, name) || 0
+
+          %{events: events} =
+            read(config, query, after: prior_position, limit: Consumption.lookahead())
+
+          Consumption.next(
+            events,
+            prior_position,
+            handler,
+            &write_checkpoint_position(config, name, &1)
+          )
+        else
+          {:busy, checkpoint(config, name) || 0}
+        end
+      end)
+
+    outcome
   end
 
   defp write_checkpoint_position(
@@ -346,13 +355,25 @@ defmodule Ariadne.Flow.Store.Postgres do
   end
 
   defp lock_store!(repo, prefix, context),
-    do: acquire_advisory_lock!(repo, [@store_lock_domain, prefix, context])
+    do: advisory_xact_lock(repo, [@store_lock_domain, prefix, context], :wait)
 
-  defp lock_checkpoint!(repo, prefix, context, name),
-    do: acquire_advisory_lock!(repo, [@checkpoint_lock_domain, prefix, context, name])
+  defp lock_checkpoint(
+         %__MODULE__{repo: repo, prefix: prefix, context: context},
+         name,
+         when_busy
+       ),
+       do: advisory_xact_lock(repo, [@checkpoint_lock_domain, prefix, context, name], when_busy)
 
-  defp acquire_advisory_lock!(repo, parts) do
+  defp advisory_xact_lock(repo, parts, :wait) do
     repo.query!("SELECT pg_advisory_xact_lock($1)", [advisory_lock_key(parts)])
+    true
+  end
+
+  defp advisory_xact_lock(repo, parts, :return) do
+    %{rows: [[acquired?]]} =
+      repo.query!("SELECT pg_try_advisory_xact_lock($1)", [advisory_lock_key(parts)])
+
+    acquired?
   end
 
   defp append_condition_passed?(_, nil, _), do: true
