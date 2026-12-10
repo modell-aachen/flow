@@ -646,31 +646,23 @@ defmodule Ariadne.Flow.ReactorRunTest do
       assert Store.checkpoint(store, "raises-at-zero") == second_position
     end
 
-    test "does not call the hook when the handler raises at the first event" do
-      store = inbox_store()
-      Store.append(store, Enum.map([0, 1], &count_store_event/1))
-
-      assert_raise RuntimeError, "zero", fn ->
+    test "raises without calling the hook when nothing stays committed before the raise" do
+      execute = fn store ->
         ReactorRun.execute(run(RaisesAtZeroReactor), store, after_reactor_run: report_after_run())
       end
 
-      refute_received {:after_run, _, _}
-    end
+      for {counts, run_raising} <- [
+            {[0, 1], execute},
+            {[1, 0], &Store.transaction(&1, fn -> execute.(&1) end)}
+          ] do
+        store = inbox_store()
+        Store.append(store, Enum.map(counts, &count_store_event/1))
 
-    test "does not call the hook for a run raising inside a caller's transaction, whose events roll back with it" do
-      store = inbox_store()
-      Store.append(store, Enum.map([1, 0], &count_store_event/1))
+        assert_raise RuntimeError, "zero", fn -> run_raising.(store) end
 
-      assert_raise RuntimeError, "zero", fn ->
-        Store.transaction(store, fn ->
-          ReactorRun.execute(run(RaisesAtZeroReactor), store,
-            after_reactor_run: report_after_run()
-          )
-        end)
+        refute_received {:after_run, _, _}
+        assert Store.checkpoint(store, "raises-at-zero") == nil
       end
-
-      refute_received {:after_run, _, _}
-      assert Store.checkpoint(store, "raises-at-zero") == nil
     end
 
     test "reports a raising hook and carries on, the batch it reported on checkpointed" do
