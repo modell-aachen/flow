@@ -13,7 +13,6 @@ defmodule Ariadne.Flow.Store.Postgres do
 
   @enforce_keys [:repo, :prefix, :context]
 
-  @batch_size 100
   @store_lock_domain "modac_flow_postgres_store"
   @checkpoint_lock_domain "modac_flow_reactor_checkpoint_lock"
 
@@ -165,8 +164,8 @@ defmodule Ariadne.Flow.Store.Postgres do
   end
 
   @impl Backend
-  def consume(%__MODULE__{} = config, %StoredEventReactor{when_busy: when_busy} = reactor) do
-    Consumption.run(@batch_size, when_busy, &consume_next(config, reactor, &1))
+  def consume(%__MODULE__{} = config, %StoredEventReactor{} = reactor, opts) do
+    Consumption.run(Keyword.get(opts, :when_busy, :wait), &consume_next(config, reactor, &1))
   end
 
   @impl Backend

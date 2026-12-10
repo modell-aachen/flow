@@ -29,7 +29,7 @@ defmodule Ariadne.Flow.Store.StoredEventReactorTest do
   defp new(attrs) do
     attrs
     |> Map.put_new(:name, "echo")
-    |> Map.put_new(:handler, fn _events -> {:ok, []} end)
+    |> Map.put_new(:handler, fn _event -> {:ok, nil} end)
     |> StoredEventReactor.new()
   end
 end

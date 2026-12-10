@@ -92,6 +92,18 @@ defmodule Ariadne.Flow.ReactorRunTest do
     end
   end
 
+  defmodule RaisesAtZeroReactor do
+    alias Ariadne.Flow.Reactor
+    alias Ariadne.Flow.ReactorRunTest.CountEvent
+
+    def reactor do
+      Reactor.new(%{name: "raises-at-zero", filter: %{types: [CountEvent]}}, fn
+        %CountEvent{count: 0}, _metadata -> raise "zero"
+        _event, _metadata -> :ok
+      end)
+    end
+  end
+
   defmodule ScopeReactor do
     alias Ariadne.Flow.Reactor
     alias Ariadne.Flow.ReactorRunTest.CountEvent
@@ -607,6 +619,60 @@ defmodule Ariadne.Flow.ReactorRunTest do
                        }}
     end
 
+    test "hands the hook the events committed before a raising one, then raises the handler's own exception" do
+      store = inbox_store()
+
+      {:ok, %{events: [first, second, _raising, _after]}} =
+        Store.append(store, Enum.map([1, 2, 0, 3], &count_store_event/1))
+
+      first_position = first.position
+      second_position = second.position
+
+      stacktrace =
+        raised_stacktrace(fn ->
+          ReactorRun.execute(run(RaisesAtZeroReactor), store,
+            after_reactor_run: report_after_run()
+          )
+        end)
+
+      assert Enum.any?(stacktrace, &match?({RaisesAtZeroReactor, _, _, _}, &1))
+
+      assert_received {:after_run, RaisesAtZeroReactor,
+                       %{
+                         checkpoint: ^second_position,
+                         results: [%{position: ^first_position}, %{position: ^second_position}]
+                       }}
+
+      assert Store.checkpoint(store, "raises-at-zero") == second_position
+    end
+
+    test "does not call the hook when the handler raises at the first event" do
+      store = inbox_store()
+      Store.append(store, Enum.map([0, 1], &count_store_event/1))
+
+      assert_raise RuntimeError, "zero", fn ->
+        ReactorRun.execute(run(RaisesAtZeroReactor), store, after_reactor_run: report_after_run())
+      end
+
+      refute_received {:after_run, _, _}
+    end
+
+    test "does not call the hook for a run raising inside a caller's transaction, whose events roll back with it" do
+      store = inbox_store()
+      Store.append(store, Enum.map([1, 0], &count_store_event/1))
+
+      assert_raise RuntimeError, "zero", fn ->
+        Store.transaction(store, fn ->
+          ReactorRun.execute(run(RaisesAtZeroReactor), store,
+            after_reactor_run: report_after_run()
+          )
+        end)
+      end
+
+      refute_received {:after_run, _, _}
+      assert Store.checkpoint(store, "raises-at-zero") == nil
+    end
+
     test "reports a raising hook and carries on, the batch it reported on checkpointed" do
       store = inbox_store()
       {:ok, %{events: events}} = Store.append(store, Enum.map(1..2, &count_store_event/1))
@@ -659,6 +725,15 @@ defmodule Ariadne.Flow.ReactorRunTest do
       )
 
     on_exit(fn -> :telemetry.detach(handler) end)
+  end
+
+  defp raised_stacktrace(fun) do
+    fun.()
+    flunk("expected a raise")
+  rescue
+    error in RuntimeError ->
+      assert error.message == "zero"
+      __STACKTRACE__
   end
 
   defp report_after_run, do: report_after_run_to(self())

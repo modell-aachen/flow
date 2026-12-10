@@ -8,17 +8,15 @@ defmodule Ariadne.Flow.ConsumeResult do
     :last_position,
     :more?,
     results: [],
-    failure: nil,
-    duration_ms: 0
+    failure: nil
   ]
 
   @type t :: %__MODULE__{
-          status: :ok | :error | :busy,
+          status: :ok | :error | :busy | :raised,
           processed: non_neg_integer(),
           results: [%{envelope: Envelope.t(), position: pos_integer(), result: term()}],
           last_position: non_neg_integer(),
           more?: boolean(),
-          failure: term(),
-          duration_ms: non_neg_integer()
+          failure: term()
         }
 end

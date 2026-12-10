@@ -32,6 +32,8 @@ defmodule Ariadne.Flow.Store.Backend do
           metadata: map()
         ]
 
+  @type consume_opts :: [when_busy: :wait | :return]
+
   @typedoc "What a read and a successful append return: the events, in position order."
   @type read_result :: %{events: [SequencedRecord.t()]}
 
@@ -91,21 +93,25 @@ defmodule Ariadne.Flow.Store.Backend do
   next event, hand it to the handler, write the checkpoint, commit. A handler that fails
   at an event leaves that event and the rest to be delivered again, and the events before
   it stay committed; a call that finds nothing left writes no checkpoint. How many events
-  one call works through is the backend's own choice, and `more?` says whether it stopped
-  with more left.
+  one call works through is `Ariadne.Flow.Store.Consumption`'s choice, and `more?` says
+  whether it stopped with more left.
 
   Every event's handler runs in the calling process, inside that event's transaction, with
   the reactor's name held against every other consume of it — so a handler may read from,
-  append to and dispatch into the store it is consuming from, and a handler that raises
-  takes that event's checkpoint and everything it wrote down with it. The first event's
-  lock waits for another consume of the reactor when the reactor's `when_busy` is `:wait`,
-  and gives up at once when it is `:return`, returning `status: :busy` with nothing
-  processed. Every later event's lock gives up at once either way: the consume that took
-  the name took it after this one's last commit and continues from its checkpoint, so this
-  call returns `status: :busy` with the events it committed. Inside a caller's transaction
-  the events commit with that transaction instead, and the name stays held until it ends.
+  append to and dispatch into the store it is consuming from. A handler that raises takes
+  that event's checkpoint and everything it wrote down with it, and the call returns
+  `status: :raised` with the events committed before it and the raise's `kind`, `reason`
+  and `stacktrace` as its `failure`, for the caller to report them and raise again. The
+  first event's lock waits for another consume of the reactor when the `:when_busy` option
+  is `:wait`, the default, and gives up at once when it is `:return`, returning
+  `status: :busy` with nothing processed. Every later event's lock gives up at once either
+  way: the consume that took the name took it after this one's last commit and continues
+  from its checkpoint, so this call returns `status: :busy` with the events it committed.
+  Inside a caller's transaction the events commit with that transaction instead, and the
+  name stays held until it ends — so a `:raised` result there has committed nothing, since
+  the raise has doomed that transaction.
   """
-  @callback consume(config(), StoredEventReactor.t()) :: ConsumeResult.t()
+  @callback consume(config(), StoredEventReactor.t(), consume_opts()) :: ConsumeResult.t()
 
   @doc """
   Creates the checkpoints of the reactors that have none, leaving every existing one where

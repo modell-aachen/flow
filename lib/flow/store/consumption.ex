@@ -4,11 +4,12 @@ defmodule Ariadne.Flow.Store.Consumption do
   alias Ariadne.Flow.Store.StoredEventReactor
 
   @lookahead 2
+  @batch_size 100
 
-  def run(batch_size, when_busy, step)
-      when is_integer(batch_size) and batch_size > 0 and when_busy in [:wait, :return] and
-             is_function(step, 1) do
-    continue(nothing_consumed(), batch_size, when_busy, step)
+  def run(when_busy, step) when when_busy in [:wait, :return] and is_function(step, 1) do
+    nothing_consumed()
+    |> continue(@batch_size, when_busy, step)
+    |> in_position_order()
   end
 
   def step(
@@ -31,18 +32,21 @@ defmodule Ariadne.Flow.Store.Consumption do
 
   defp next([event | following], prior_position, handler, save_checkpoint)
        when is_function(handler, 1) and is_function(save_checkpoint, 1) do
-    case handler.([event]) do
-      {:ok, results} ->
+    case handler.(event) do
+      {:ok, result} ->
         save_checkpoint.(event.position)
-        {:handled, results, event.position, following != []}
+        {:handled, result, event.position, following != []}
 
-      {:error, _uncommitted, failure} ->
+      {:error, failure} ->
         {:failed, failure, prior_position}
     end
   end
 
   defp continue(%ConsumeResult{} = consumed, remaining, when_busy, step) do
-    case step.(when_busy) do
+    case guarded(step, when_busy) do
+      {:raised, failure} ->
+        %ConsumeResult{consumed | status: :raised, failure: failure}
+
       {:busy, position} ->
         busy(consumed, position)
 
@@ -52,11 +56,17 @@ defmodule Ariadne.Flow.Store.Consumption do
       {:failed, failure, position} ->
         %ConsumeResult{consumed | status: :error, failure: failure, last_position: position}
 
-      {:handled, results, position, more?} ->
+      {:handled, result, position, more?} ->
         consumed
-        |> handled(results, position)
+        |> handled(result, position)
         |> continue_while(more? and remaining > 1, more?, remaining, step)
     end
+  end
+
+  defp guarded(step, when_busy) do
+    step.(when_busy)
+  catch
+    kind, reason -> {:raised, %{kind: kind, reason: reason, stacktrace: __STACKTRACE__}}
   end
 
   defp continue_while(%ConsumeResult{} = consumed, true, _more?, remaining, step),
@@ -65,11 +75,11 @@ defmodule Ariadne.Flow.Store.Consumption do
   defp continue_while(%ConsumeResult{} = consumed, false, more?, _remaining, _step),
     do: %ConsumeResult{consumed | more?: more?}
 
-  defp handled(%ConsumeResult{} = consumed, results, position) do
+  defp handled(%ConsumeResult{} = consumed, result, position) do
     %ConsumeResult{
       consumed
-      | processed: consumed.processed + length(results),
-        results: consumed.results ++ results,
+      | processed: consumed.processed + 1,
+        results: [result | consumed.results],
         last_position: position
     }
   end
@@ -79,6 +89,9 @@ defmodule Ariadne.Flow.Store.Consumption do
 
   defp busy(%ConsumeResult{} = consumed, _position),
     do: %ConsumeResult{consumed | status: :busy}
+
+  defp in_position_order(%ConsumeResult{results: results} = consumed),
+    do: %ConsumeResult{consumed | results: Enum.reverse(results)}
 
   defp nothing_consumed,
     do: %ConsumeResult{status: :ok, processed: 0, results: [], last_position: 0, more?: false}

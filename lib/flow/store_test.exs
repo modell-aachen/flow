@@ -493,7 +493,7 @@ defmodule Ariadne.Flow.StoreTest do
     @item_added [%{types: ["ItemAdded"]}]
 
     test "returns empty result when there are no matching events", %{store: store} do
-      handler = fn _events -> {:ok, []} end
+      handler = fn _event -> {:ok, nil} end
 
       assert %ConsumeResult{
                status: :ok,
@@ -540,7 +540,7 @@ defmodule Ariadne.Flow.StoreTest do
       first = append_position!(store, "ItemAdded")
       second = append_position!(store, "ItemAdded")
 
-      handler = fn events -> {:ok, Enum.map(events, &{:handled, &1.position})} end
+      handler = fn event -> {:ok, {:handled, event.position}} end
 
       assert %ConsumeResult{processed: 2, results: [{:handled, ^first}, {:handled, ^second}]} =
                Store.consume(
@@ -682,15 +682,10 @@ defmodule Ariadne.Flow.StoreTest do
       append!(store, "ItemAdded", ["id:0"])
       append!(store, "ItemAdded", ["id:2"])
 
-      failing_handler = fn events ->
-        case Enum.split_while(events, &("id:0" not in &1.record.tags)) do
-          {handled, [failing | _rest]} ->
-            {:error, Enum.map(handled, & &1.position),
-             %{event: failing, reason: :zero_not_allowed}}
-
-          {handled, []} ->
-            {:ok, Enum.map(handled, & &1.position)}
-        end
+      failing_handler = fn event ->
+        if "id:0" in event.record.tags,
+          do: {:error, %{event: event, reason: :zero_not_allowed}},
+          else: {:ok, event.position}
       end
 
       assert %ConsumeResult{
@@ -715,7 +710,7 @@ defmodule Ariadne.Flow.StoreTest do
 
       assert last_position == first_position
 
-      success_handler = fn events -> {:ok, Enum.map(events, & &1.position)} end
+      success_handler = fn event -> {:ok, event.position} end
 
       assert %ConsumeResult{status: :ok, processed: 2, more?: false} =
                Store.consume(
@@ -732,7 +727,7 @@ defmodule Ariadne.Flow.StoreTest do
       batch_size = 100
       Enum.each(1..(batch_size + 5), fn _ -> append!(store, "ItemAdded") end)
 
-      handler = fn events -> {:ok, Enum.map(events, & &1.position)} end
+      handler = fn event -> {:ok, event.position} end
 
       assert %ConsumeResult{status: :ok, processed: ^batch_size, more?: true} =
                Store.consume(
@@ -753,9 +748,9 @@ defmodule Ariadne.Flow.StoreTest do
       append!(store, "ItemRemoved")
       append!(store, "ItemAdded")
 
-      capturing_handler = fn events ->
-        Enum.each(events, fn seq -> send(self(), {:saw, seq.record.type}) end)
-        {:ok, Enum.map(events, & &1.position)}
+      capturing_handler = fn event ->
+        send(self(), {:saw, event.record.type})
+        {:ok, event.position}
       end
 
       assert %ConsumeResult{processed: 2} =
@@ -776,13 +771,13 @@ defmodule Ariadne.Flow.StoreTest do
       position = append_position!(store, "ItemAdded")
       test_pid = self()
 
-      reaching_handler = fn events ->
+      reaching_handler = fn event ->
         send(test_pid, {:read, Store.read(store, @item_added)})
         send(test_pid, {:checkpoint, Store.checkpoint(store, "reaching")})
         send(test_pid, {:in_transaction?, Store.in_transaction?(store)})
         append!(store, "ItemAdded")
 
-        {:ok, Enum.map(events, & &1.position)}
+        {:ok, event.position}
       end
 
       assert %ConsumeResult{status: :ok, processed: 1, last_position: ^position} =
@@ -805,7 +800,7 @@ defmodule Ariadne.Flow.StoreTest do
          %{store: store} do
       append!(store, "ItemAdded")
 
-      raising_handler = fn _events ->
+      raising_handler = fn _event ->
         append!(store, "ItemAdded")
         raise "boom"
       end
@@ -817,7 +812,17 @@ defmodule Ariadne.Flow.StoreTest do
           handler: raising_handler
         })
 
-      assert_raise RuntimeError, "boom", fn -> Store.consume(store, reactor) end
+      assert %ConsumeResult{
+               status: :raised,
+               processed: 0,
+               results: [],
+               last_position: 0,
+               failure: %{
+                 kind: :error,
+                 reason: %RuntimeError{message: "boom"},
+                 stacktrace: [_ | _]
+               }
+             } = Store.consume(store, reactor)
 
       assert Store.checkpoint(store, "raising") == nil
       assert %{events: [%SequencedRecord{}]} = Store.read(store, @item_added)
@@ -829,9 +834,9 @@ defmodule Ariadne.Flow.StoreTest do
       second = append_position!(store, "ItemAdded")
       append!(store, "ItemAdded")
 
-      raising_after_second = fn events ->
-        if Enum.any?(events, &(&1.position > second)), do: raise("boom")
-        {:ok, Enum.map(events, & &1.position)}
+      raising_after_second = fn event ->
+        if event.position > second, do: raise("boom")
+        {:ok, event.position}
       end
 
       reactor =
@@ -841,7 +846,15 @@ defmodule Ariadne.Flow.StoreTest do
           handler: raising_after_second
         })
 
-      assert_raise RuntimeError, "boom", fn -> Store.consume(store, reactor) end
+      assert %ConsumeResult{
+               status: :raised,
+               processed: 2,
+               results: [first, ^second],
+               last_position: ^second,
+               failure: %{kind: :error, reason: %RuntimeError{message: "boom"}}
+             } = Store.consume(store, reactor)
+
+      assert first < second
 
       assert Store.checkpoint(store, "raising-third") == second
     end
@@ -879,9 +892,9 @@ defmodule Ariadne.Flow.StoreTest do
                  StoredEventReactor.new(%{
                    name: name,
                    query: @item_added,
-                   handler: recording_handler(self(), name),
-                   when_busy: :return
-                 })
+                   handler: recording_handler(self(), name)
+                 }),
+                 when_busy: :return
                )
 
       refute_received {:got, ^name, _}
@@ -900,7 +913,7 @@ defmodule Ariadne.Flow.StoreTest do
             StoredEventReactor.new(%{
               name: name,
               query: @item_added,
-              handler: fn events -> {:ok, Enum.map(events, & &1.position)} end
+              handler: fn event -> {:ok, event.position} end
             })
           )
         end)
@@ -1220,15 +1233,15 @@ defmodule Ariadne.Flow.StoreTest do
         StoredEventReactor.new(%{
           name: name,
           query: query,
-          handler: fn events -> {:ok, Enum.map(events, & &1.position)} end
+          handler: fn event -> {:ok, event.position} end
         })
       )
   end
 
   defp recording_handler(target_pid, name) do
-    fn events ->
-      Enum.each(events, &send(target_pid, {:got, name, &1}))
-      {:ok, Enum.map(events, & &1.position)}
+    fn event ->
+      send(target_pid, {:got, name, event})
+      {:ok, event.position}
     end
   end
 
@@ -1244,10 +1257,10 @@ defmodule Ariadne.Flow.StoreTest do
           StoredEventReactor.new(%{
             name: name,
             query: @item_added,
-            handler: fn events ->
+            handler: fn event ->
               send(test_pid, :holding)
               await_release()
-              {:ok, Enum.map(events, & &1.position)}
+              {:ok, event.position}
             end
           })
         )
@@ -1305,9 +1318,9 @@ defmodule Ariadne.Flow.StoreTest do
   defp async_on_shared_store(store, fun), do: Task.async(fn -> on_shared_store(store, fun) end)
 
   defp holding_at(test_pid, position, handler) do
-    fn [event] = events ->
+    fn event ->
       if event.position == position, do: hold(test_pid)
-      handler.(events)
+      handler.(event)
     end
   end
 

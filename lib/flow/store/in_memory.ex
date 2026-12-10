@@ -8,7 +8,6 @@ defmodule Ariadne.Flow.Store.InMemory do
   alias Ariadne.Flow.Store.InMemory.State
   alias Ariadne.Flow.Store.StoredEventReactor
 
-  @batch_size 100
   @unlocked :"$ariadne_flow_consume_unlocked"
 
   @doc """
@@ -46,8 +45,8 @@ defmodule Ariadne.Flow.Store.InMemory do
   # The handler runs in the calling process rather than in the agent callback, so it can
   # reach the store it is consuming from — read it, append to it, dispatch into it.
   @impl Backend
-  def consume(agent, %StoredEventReactor{when_busy: when_busy} = reactor) do
-    Consumption.run(@batch_size, when_busy, &consume_next(agent, reactor, &1))
+  def consume(agent, %StoredEventReactor{} = reactor, opts) do
+    Consumption.run(Keyword.get(opts, :when_busy, :wait), &consume_next(agent, reactor, &1))
   end
 
   @impl Backend

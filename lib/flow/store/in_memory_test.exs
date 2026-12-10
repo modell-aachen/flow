@@ -19,7 +19,7 @@ defmodule Ariadne.Flow.Store.InMemoryTest do
 
       holder =
         spawn(fn ->
-          consume(store, "echo", fn _events ->
+          consume(store, "echo", fn _event ->
             send(test_pid, :holding)
             Process.sleep(:infinity)
           end)
@@ -39,7 +39,7 @@ defmodule Ariadne.Flow.Store.InMemoryTest do
 
       holder =
         spawn(fn ->
-          consume(store, "echo", fn _events ->
+          consume(store, "echo", fn _event ->
             send(test_pid, :holding)
             Process.sleep(:infinity)
           end)
@@ -49,7 +49,7 @@ defmodule Ariadne.Flow.Store.InMemoryTest do
 
       waiter =
         Task.async(fn ->
-          consume(store, "echo", &{:ok, Enum.map(&1, fn event -> event.position end)})
+          consume(store, "echo", &{:ok, &1.position})
         end)
 
       Process.exit(holder, :kill)
@@ -62,16 +62,15 @@ defmodule Ariadne.Flow.Store.InMemoryTest do
       append!(store)
       test_pid = self()
 
-      nesting_handler = fn events ->
+      nesting_handler = fn event ->
         if Process.put(:nested, true) == nil do
           send(
             test_pid,
-            {:nested,
-             consume(store, "echo", &{:ok, Enum.map(&1, fn event -> event.position end)})}
+            {:nested, consume(store, "echo", &{:ok, &1.position})}
           )
         end
 
-        {:ok, Enum.map(events, & &1.position)}
+        {:ok, event.position}
       end
 
       assert %ConsumeResult{processed: 1} = consume(store, "echo", nesting_handler)
@@ -89,18 +88,13 @@ defmodule Ariadne.Flow.Store.InMemoryTest do
   defp consume(store, name, handler, when_busy \\ :wait) do
     Store.consume(
       store,
-      StoredEventReactor.new(%{
-        name: name,
-        query: @item_added,
-        handler: handler,
-        when_busy: when_busy
-      })
+      StoredEventReactor.new(%{name: name, query: @item_added, handler: handler}),
+      when_busy: when_busy
     )
   end
 
-  defp handled(test_pid, consumer, events) do
-    positions = Enum.map(events, & &1.position)
-    send(test_pid, {:handled, consumer, positions})
-    {:ok, positions}
+  defp handled(test_pid, consumer, event) do
+    send(test_pid, {:handled, consumer, event.position})
+    {:ok, event.position}
   end
 end
