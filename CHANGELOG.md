@@ -1,5 +1,31 @@
 # Changelog
 
+## [0.13.0](https://github.com/modell-aachen/flow/compare/v0.12.5...v0.13.0) (2026-12-10)
+
+
+### ⚠ BREAKING CHANGES
+
+* the Store.Backend consume callback is consume/3, taking when_busy: as an option instead of a StoredEventReactor field; a StoredEventReactor handler takes one SequencedRecord and returns {:ok, result} | {:error, failure}; consume returns status: :raised instead of letting a handler's raise escape; ConsumeResult.duration_ms is removed.
+
+### Features
+
+* commit each consumed event with its checkpoint ([#72](https://github.com/modell-aachen/flow/issues/72)) ([a2b3410](https://github.com/modell-aachen/flow/commit/a2b341068d16c5da3e0f4fc3cb24f60214fdcc9e))
+
+
+### Bug Fixes
+
+* report events committed before a raising reactor to after_reactor_run ([0a47d98](https://github.com/modell-aachen/flow/commit/0a47d98b7d43089337eb967bb6029eba1c401b93))
+
+
+### Refactors
+
+* share the consume step between stores ([#74](https://github.com/modell-aachen/flow/issues/74)) ([2d06b9d](https://github.com/modell-aachen/flow/commit/2d06b9db46389f57ba8955e99865045d7f677460))
+
+
+### Dependencies
+
+* bump ecto_sql from 3.14.0 to 3.15.0 in the hex group ([#71](https://github.com/modell-aachen/flow/issues/71)) ([e5e7c13](https://github.com/modell-aachen/flow/commit/e5e7c13a9045213e7b07eff8834782f4389411ab))
+
 ## [0.12.5](https://github.com/modell-aachen/flow/compare/v0.12.4...v0.12.5) (2026-12-07)
 
 
