@@ -71,17 +71,23 @@ defmodule Ariadne.Flow.Store.InMemory.State do
 
   # A holder that died without unlocking leaves its lock behind, so an acquisition takes
   # one over rather than waiting on a process that will never release it.
-  def lock_consume(%__MODULE__{consume_locks: consume_locks} = state, name, pid) do
+  def lock_consume(%__MODULE__{consume_locks: consume_locks} = state, name, pid, when_busy) do
     case Map.get(consume_locks, name) do
       nil ->
         {:ok, put_consume_lock(state, name, %{holder: pid, waiting: []})}
 
       %{holder: holder, waiting: waiting} = lock ->
-        if Process.alive?(holder) do
-          {{:wait, holder},
-           put_consume_lock(state, name, %{lock | waiting: joining(waiting, pid)})}
-        else
-          {:ok, put_consume_lock(state, name, %{holder: pid, waiting: waiting})}
+        cond do
+          holder == pid or not Process.alive?(holder) ->
+            {:ok,
+             put_consume_lock(state, name, %{holder: pid, waiting: List.delete(waiting, pid)})}
+
+          when_busy == :return ->
+            {:busy, state}
+
+          true ->
+            {{:wait, holder},
+             put_consume_lock(state, name, %{lock | waiting: joining(waiting, pid)})}
         end
     end
   end
@@ -89,7 +95,17 @@ defmodule Ariadne.Flow.Store.InMemory.State do
   def unlock_consume(%__MODULE__{consume_locks: consume_locks} = state, name) do
     {%{waiting: waiting}, remaining} = Map.pop!(consume_locks, name)
 
-    {waiting, %__MODULE__{state | consume_locks: remaining}}
+    case Enum.reverse(waiting) do
+      [] ->
+        {[], %__MODULE__{state | consume_locks: remaining}}
+
+      [longest_waiting | still_waiting] ->
+        {waiting,
+         put_consume_lock(state, name, %{
+           holder: longest_waiting,
+           waiting: Enum.reverse(still_waiting)
+         })}
+    end
   end
 
   defp put_consume_lock(%__MODULE__{} = state, name, lock) do

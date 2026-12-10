@@ -6,10 +6,12 @@ defmodule Ariadne.Flow.PostgresStoreTest do
 
   alias Ariadne.Flow.Application
   alias Ariadne.Flow.Composite
+  alias Ariadne.Flow.ConsumeResult
   alias Ariadne.Flow.Projection
   alias Ariadne.Flow.Store
   alias Ariadne.Flow.Store.Postgres
   alias Ariadne.Flow.Store.Record
+  alias Ariadne.Flow.Store.StoredEventReactor
   alias Ariadne.Flow.Test.Repo
   alias Ecto.Adapters.SQL.Sandbox
 
@@ -167,6 +169,84 @@ defmodule Ariadne.Flow.PostgresStoreTest do
       assert Enum.sort([Task.await(first, 5_000), Task.await(second, 5_000)]) ==
                [[], ["new-reactor"]]
     end
+  end
+
+  describe "a consume losing its reactor between two events" do
+    test "ends after the events it committed, the consume waiting for it handling the rest" do
+      context = "handover_#{System.unique_integer([:positive])}"
+      on_exit(fn -> unboxed(fn -> purge(context) end) end)
+
+      [first, second, third] = unboxed(fn -> append_items(context, 3) end)
+      test_pid = self()
+
+      gated =
+        Task.async(fn ->
+          unboxed(fn ->
+            consume(context, fn [event] ->
+              if event.position == first, do: hold_until_released(test_pid)
+              handled(test_pid, :gated, [event])
+            end)
+          end)
+        end)
+
+      assert_receive :holding
+
+      waiting =
+        Task.async(fn ->
+          unboxed(fn -> consume(context, &handled(test_pid, :waiting, &1)) end)
+        end)
+
+      refute_receive {:handled, _, _}, 100
+      send(gated.pid, :release)
+
+      assert %ConsumeResult{status: :busy, processed: 1, last_position: ^first} =
+               Task.await(gated, 5_000)
+
+      assert %ConsumeResult{status: :ok, processed: 2, last_position: ^third} =
+               Task.await(waiting, 5_000)
+
+      assert_received {:handled, :gated, [^first]}
+      assert_received {:handled, :waiting, [^second]}
+      assert_received {:handled, :waiting, [^third]}
+      refute_received {:handled, _, _}
+    end
+  end
+
+  defp append_items(context, count) do
+    {:ok, %{events: events}} =
+      Store.append(
+        store(context),
+        Enum.map(1..count, fn _ -> %Record{type: "ItemAdded", data: %{}, tags: []} end)
+      )
+
+    Enum.map(events, & &1.position)
+  end
+
+  defp consume(context, handler) do
+    Store.consume(
+      store(context),
+      StoredEventReactor.new(%{
+        name: "handover",
+        query: [%{types: ["ItemAdded"]}],
+        handler: handler
+      })
+    )
+  end
+
+  defp hold_until_released(test_pid) do
+    send(test_pid, :holding)
+
+    receive do
+      :release -> :ok
+    after
+      5_000 -> flunk("never released")
+    end
+  end
+
+  defp handled(test_pid, consumer, events) do
+    positions = Enum.map(events, & &1.position)
+    send(test_pid, {:handled, consumer, positions})
+    {:ok, positions}
   end
 
   # Nested, so neither dispatch executes the reactor and the checkpoint is what the append

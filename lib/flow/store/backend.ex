@@ -81,20 +81,29 @@ defmodule Ariadne.Flow.Store.Backend do
   @callback count(config()) :: non_neg_integer()
 
   @doc """
-  Hands the reactor its next batch of unconsumed events and records how far it got.
+  Hands the reactor its unconsumed events one at a time, committing each together with
+  the checkpoint it moves the reactor to, and reports what it committed.
 
-  Where the batch starts is the reactor's stored checkpoint, or the store's origin when
-  it has none — a reactor is given a checkpoint by `c:init_checkpoints/2` before anything
-  runs it, so the origin is the resume point of a reactor nobody ever declared. The
-  handler reports back a result for each event of the batch it processed, and the new
-  checkpoint is the position of the last of those — a handler that fails part-way through leaves the
-  rest to be delivered again. The batch size is the backend's own choice.
+  Where it starts is the reactor's stored checkpoint, or the store's origin when it has
+  none — a reactor is given a checkpoint by `c:init_checkpoints/2` before anything runs
+  it, so the origin is the resume point of a reactor nobody ever declared. Each event
+  gets a transaction of its own: take the reactor's name, read the checkpoint, read the
+  next event, hand it to the handler, write the checkpoint, commit. A handler that fails
+  at an event leaves that event and the rest to be delivered again, and the events before
+  it stay committed; a call that finds nothing left writes no checkpoint. How many events
+  one call works through is the backend's own choice, and `more?` says whether it stopped
+  with more left.
 
-  The handler runs in the calling process, inside a transaction on this store, with the
-  reactor's name held against every other consume of it — so a handler may read from,
-  append to and dispatch into the store it is consuming from, another consume of the same
-  reactor waits rather than delivering the same events twice, and a handler that raises
-  takes the checkpoint and everything it wrote down with it.
+  Every event's handler runs in the calling process, inside that event's transaction, with
+  the reactor's name held against every other consume of it — so a handler may read from,
+  append to and dispatch into the store it is consuming from, and a handler that raises
+  takes that event's checkpoint and everything it wrote down with it. The first event's
+  lock waits for another consume of the reactor when the reactor's `when_busy` is `:wait`,
+  and gives up at once when it is `:return`, returning `status: :busy` with nothing
+  processed. Every later event's lock gives up at once either way: the consume that took
+  the name took it after this one's last commit and continues from its checkpoint, so this
+  call returns `status: :busy` with the events it committed. Inside a caller's transaction
+  the events commit with that transaction instead, and the name stays held until it ends.
   """
   @callback consume(config(), StoredEventReactor.t()) :: ConsumeResult.t()
 

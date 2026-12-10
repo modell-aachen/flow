@@ -2,46 +2,69 @@ defmodule Ariadne.Flow.Store.Consumption do
   @moduledoc false
   alias Ariadne.Flow.ConsumeResult
 
-  @doc """
-  Splits what a read of `batch_size + 1` events returned into the batch a reactor is
-  handed and whether the store is holding more behind it.
-  """
-  def split(events, batch_size) when is_list(events) and is_integer(batch_size) do
-    if length(events) > batch_size,
-      do: {Enum.take(events, batch_size), true},
-      else: {events, false}
+  @lookahead 2
+
+  def lookahead, do: @lookahead
+
+  def run(batch_size, when_busy, step)
+      when is_integer(batch_size) and batch_size > 0 and when_busy in [:wait, :return] and
+             is_function(step, 1) do
+    continue(nothing_consumed(), batch_size, when_busy, step)
   end
 
-  @doc """
-  Hands the batch to the handler and returns its result together with the position the
-  reactor's checkpoint moves to — the last event the handler got through, or where the
-  reactor already stood when it got through none.
-  """
-  def run(batch, prior_position, more_in_store?, handler)
-      when is_list(batch) and is_function(handler, 1) do
-    case handler.(batch) do
-      {:ok, results} ->
-        consumed(batch, prior_position, :ok, results, more_in_store?, nil)
+  def next([], prior_position, _handler, _save_checkpoint), do: {:drained, prior_position}
 
-      {:error, results, failure} ->
-        consumed(batch, prior_position, :error, results, false, failure)
+  def next([event | following], prior_position, handler, save_checkpoint)
+      when is_function(handler, 1) and is_function(save_checkpoint, 1) do
+    case handler.([event]) do
+      {:ok, results} ->
+        save_checkpoint.(event.position)
+        {:handled, results, event.position, following != []}
+
+      {:error, _uncommitted, failure} ->
+        {:failed, failure, prior_position}
     end
   end
 
-  defp consumed(batch, prior_position, status, results, more?, failure) do
-    processed = length(results)
-    new_position = position_after(batch, processed, prior_position)
+  defp continue(%ConsumeResult{} = consumed, remaining, when_busy, step) do
+    case step.(when_busy) do
+      {:busy, position} ->
+        busy(consumed, position)
 
-    {%ConsumeResult{
-       status: status,
-       processed: processed,
-       results: results,
-       last_position: new_position,
-       more?: more?,
-       failure: failure
-     }, new_position}
+      {:drained, position} ->
+        %ConsumeResult{consumed | last_position: position}
+
+      {:failed, failure, position} ->
+        %ConsumeResult{consumed | status: :error, failure: failure, last_position: position}
+
+      {:handled, results, position, more?} ->
+        consumed
+        |> handled(results, position)
+        |> continue_while(more? and remaining > 1, more?, remaining, step)
+    end
   end
 
-  defp position_after(_batch, 0, prior_position), do: prior_position
-  defp position_after(batch, count, _prior) when count > 0, do: Enum.at(batch, count - 1).position
+  defp continue_while(%ConsumeResult{} = consumed, true, _more?, remaining, step),
+    do: continue(consumed, remaining - 1, :return, step)
+
+  defp continue_while(%ConsumeResult{} = consumed, false, more?, _remaining, _step),
+    do: %ConsumeResult{consumed | more?: more?}
+
+  defp handled(%ConsumeResult{} = consumed, results, position) do
+    %ConsumeResult{
+      consumed
+      | processed: consumed.processed + length(results),
+        results: consumed.results ++ results,
+        last_position: position
+    }
+  end
+
+  defp busy(%ConsumeResult{processed: 0} = consumed, position),
+    do: %ConsumeResult{consumed | status: :busy, last_position: position}
+
+  defp busy(%ConsumeResult{} = consumed, _position),
+    do: %ConsumeResult{consumed | status: :busy}
+
+  defp nothing_consumed,
+    do: %ConsumeResult{status: :ok, processed: 0, results: [], last_position: 0, more?: false}
 end

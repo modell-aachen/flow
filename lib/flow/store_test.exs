@@ -682,8 +682,14 @@ defmodule Ariadne.Flow.StoreTest do
       append!(store, "ItemAdded", ["id:2"])
 
       failing_handler = fn events ->
-        {handled, [failing | _rest]} = Enum.split_while(events, &("id:0" not in &1.record.tags))
-        {:error, Enum.map(handled, & &1.position), %{event: failing, reason: :zero_not_allowed}}
+        case Enum.split_while(events, &("id:0" not in &1.record.tags)) do
+          {handled, [failing | _rest]} ->
+            {:error, Enum.map(handled, & &1.position),
+             %{event: failing, reason: :zero_not_allowed}}
+
+          {handled, []} ->
+            {:ok, Enum.map(handled, & &1.position)}
+        end
       end
 
       assert %ConsumeResult{
@@ -815,6 +821,95 @@ defmodule Ariadne.Flow.StoreTest do
       assert Store.checkpoint(store, "raising") == nil
       assert %{events: [%SequencedRecord{}]} = Store.read(store, @item_added)
     end
+
+    test "commits each event with its checkpoint, keeping those before one that raises",
+         %{store: store} do
+      append!(store, "ItemAdded")
+      second = append_position!(store, "ItemAdded")
+      append!(store, "ItemAdded")
+
+      raising_after_second = fn events ->
+        if Enum.any?(events, &(&1.position > second)), do: raise("boom")
+        {:ok, Enum.map(events, & &1.position)}
+      end
+
+      reactor =
+        StoredEventReactor.new(%{
+          name: "raising-third",
+          query: @item_added,
+          handler: raising_after_second
+        })
+
+      assert_raise RuntimeError, "boom", fn -> Store.consume(store, reactor) end
+
+      assert Store.checkpoint(store, "raising-third") == second
+    end
+
+    test "hands the handler nothing and writes no checkpoint when nothing is left",
+         %{store: store} do
+      append!(store, "ItemRemoved")
+      handler = recording_handler(self(), "drained")
+
+      assert %ConsumeResult{status: :ok, processed: 0, last_position: 0} =
+               Store.consume(
+                 store,
+                 StoredEventReactor.new(%{name: "drained", query: @item_added, handler: handler})
+               )
+
+      refute_received {:got, "drained", _}
+      assert Store.checkpoint(store, "drained") == nil
+    end
+
+    test "reports a reactor another consume holds as busy when asked to return",
+         %{store: store} do
+      name = unique_name("busy")
+      append!(store, "ItemAdded")
+      holder = hold_reactor(store, name)
+
+      assert %ConsumeResult{
+               status: :busy,
+               processed: 0,
+               results: [],
+               last_position: 0,
+               more?: false
+             } =
+               Store.consume(
+                 store,
+                 StoredEventReactor.new(%{
+                   name: name,
+                   query: @item_added,
+                   handler: recording_handler(self(), name),
+                   when_busy: :return
+                 })
+               )
+
+      refute_received {:got, ^name, _}
+      release(holder)
+    end
+
+    test "waits for a reactor another consume holds by default", %{store: store} do
+      name = unique_name("waiting")
+      position = append_position!(store, "ItemAdded")
+      holder = hold_reactor(store, name)
+
+      waiter =
+        async_on_store(store, fn ->
+          Store.consume(
+            store,
+            StoredEventReactor.new(%{
+              name: name,
+              query: @item_added,
+              handler: fn events -> {:ok, Enum.map(events, & &1.position)} end
+            })
+          )
+        end)
+
+      assert Task.yield(waiter, 100) == nil
+      release(holder)
+
+      assert %ConsumeResult{status: :ok} = Task.await(waiter)
+      assert Store.checkpoint(store, name) == position
+    end
   end
 
   describe "checkpoint/2" do
@@ -861,10 +956,10 @@ defmodule Ariadne.Flow.StoreTest do
       assert Store.checkpoint(store, "other") == nil
     end
 
-    test "is where a reactor stands even when its run consumed nothing", %{store: store} do
+    test "is not written by a run that consumed nothing", %{store: store} do
       consume!(store, "echo", @checkpoint_query)
 
-      assert Store.checkpoint(store, "echo") == 0
+      assert Store.checkpoint(store, "echo") == nil
     end
   end
 
@@ -1082,6 +1177,83 @@ defmodule Ariadne.Flow.StoreTest do
       Enum.each(events, &send(target_pid, {:got, name, &1}))
       {:ok, Enum.map(events, & &1.position)}
     end
+  end
+
+  defp unique_name(prefix), do: "#{prefix}-#{System.unique_integer([:positive])}"
+
+  defp hold_reactor(%Store{module: Store.InMemory} = store, name) do
+    test_pid = self()
+
+    holder =
+      Task.async(fn ->
+        Store.consume(
+          store,
+          StoredEventReactor.new(%{
+            name: name,
+            query: @item_added,
+            handler: fn events ->
+              send(test_pid, :holding)
+              await_release()
+              {:ok, Enum.map(events, & &1.position)}
+            end
+          })
+        )
+      end)
+
+    assert_receive :holding
+    holder
+  end
+
+  defp hold_reactor(%Store{module: Store.Postgres, config: config}, name) do
+    test_pid = self()
+
+    key =
+      Store.Postgres.advisory_lock_key([
+        "modac_flow_reactor_checkpoint_lock",
+        config.prefix,
+        config.context,
+        name
+      ])
+
+    holder =
+      Task.async(fn ->
+        Sandbox.unboxed_run(config.repo, fn -> hold_lock(config.repo, key, test_pid) end)
+      end)
+
+    assert_receive :holding
+    holder
+  end
+
+  defp hold_lock(repo, key, test_pid) do
+    repo.transaction(fn ->
+      repo.query!("SELECT pg_advisory_xact_lock($1)", [key])
+      send(test_pid, :holding)
+      await_release()
+    end)
+  end
+
+  defp async_on_store(%Store{module: Store.Postgres, config: %{repo: repo}}, fun) do
+    owner = self()
+
+    Task.async(fn ->
+      Sandbox.allow(repo, owner, self())
+      fun.()
+    end)
+  end
+
+  defp async_on_store(%Store{}, fun), do: Task.async(fun)
+
+  defp await_release do
+    receive do
+      :release -> :ok
+    after
+      5_000 -> flunk("never released")
+    end
+  end
+
+  defp release(holder) do
+    send(holder.pid, :release)
+    Task.await(holder)
   end
 
   describe "dump/1 and load/1" do

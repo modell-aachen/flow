@@ -1,13 +1,11 @@
 defmodule Ariadne.Flow.ConsistencyTest do
   use ExUnit.Case, async: true
   alias Ariadne.Flow.Consistency
-  alias Ariadne.Flow.ConsumeResult
   alias Ariadne.Flow.Event.Codec
   alias Ariadne.Flow.PostCommitError
   alias Ariadne.Flow.Reactor
   alias Ariadne.Flow.ReactorRun
   alias Ariadne.Flow.Store
-  alias Ariadne.Flow.Store.StoredEventReactor
 
   defmodule CountEvent do
     @derive Ariadne.Flow.Event
@@ -434,14 +432,7 @@ defmodule Ariadne.Flow.ConsistencyTest do
   # A checkpoint that exists but sits behind the dispatch's last event — treating a
   # present checkpoint as confirmation would slip past a "no checkpoint yet" test.
   defp checkpoint_after_first_event(store, name) do
-    %ConsumeResult{processed: 1} =
-      Store.consume(
-        store,
-        StoredEventReactor.new(%{
-          name: name,
-          query: [%{types: [CountEvent]}],
-          handler: fn [first | _rest] -> {:ok, [first.position]} end
-        })
-      )
+    %{events: [first | _rest]} = Store.read(store, [%{types: [CountEvent]}])
+    Store.init_checkpoints(store, [%{name: name, position: first.position}])
   end
 end
