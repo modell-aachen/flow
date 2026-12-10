@@ -4,7 +4,6 @@ defmodule Ariadne.Flow.Store.InMemory.State do
   alias Ariadne.Flow.Query
   alias Ariadne.Flow.Store.Record
   alias Ariadne.Flow.Store.SequencedRecord
-  alias Ariadne.Flow.Store.StoredEventReactor
 
   defstruct position: 0, events: [], checkpoints: %{}, consume_locks: %{}
 
@@ -56,14 +55,6 @@ defmodule Ariadne.Flow.Store.InMemory.State do
   end
 
   def append(%__MODULE__{} = state, %Record{} = record, opts), do: append(state, [record], opts)
-
-  def unconsumed(%__MODULE__{} = state, %StoredEventReactor{name: name, query: query}, limit)
-      when is_integer(limit) and limit > 0 do
-    prior_position = checkpoint(state, name) || 0
-    %{events: events} = read(state, query, after: prior_position, limit: limit)
-
-    {prior_position, events}
-  end
 
   def put_checkpoint(%__MODULE__{} = state, name, position) do
     %__MODULE__{state | checkpoints: Map.put(state.checkpoints, name, position)}

@@ -1,10 +1,9 @@
 defmodule Ariadne.Flow.Store.Consumption do
   @moduledoc false
   alias Ariadne.Flow.ConsumeResult
+  alias Ariadne.Flow.Store.StoredEventReactor
 
   @lookahead 2
-
-  def lookahead, do: @lookahead
 
   def run(batch_size, when_busy, step)
       when is_integer(batch_size) and batch_size > 0 and when_busy in [:wait, :return] and
@@ -12,10 +11,26 @@ defmodule Ariadne.Flow.Store.Consumption do
     continue(nothing_consumed(), batch_size, when_busy, step)
   end
 
-  def next([], prior_position, _handler, _save_checkpoint), do: {:drained, prior_position}
+  def step(
+        module,
+        config,
+        %StoredEventReactor{name: name, query: query, handler: handler},
+        save_checkpoint
+      )
+      when is_atom(module) and is_function(save_checkpoint, 1) do
+    prior_position = module.checkpoint(config, name) || 0
+    %{events: events} = module.read(config, query, after: prior_position, limit: @lookahead)
 
-  def next([event | following], prior_position, handler, save_checkpoint)
-      when is_function(handler, 1) and is_function(save_checkpoint, 1) do
+    next(events, prior_position, handler, save_checkpoint)
+  end
+
+  def busy_outcome(module, config, %StoredEventReactor{name: name}),
+    do: {:busy, module.checkpoint(config, name) || 0}
+
+  defp next([], prior_position, _handler, _save_checkpoint), do: {:drained, prior_position}
+
+  defp next([event | following], prior_position, handler, save_checkpoint)
+       when is_function(handler, 1) and is_function(save_checkpoint, 1) do
     case handler.([event]) do
       {:ok, results} ->
         save_checkpoint.(event.position)

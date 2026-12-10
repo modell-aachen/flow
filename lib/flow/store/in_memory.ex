@@ -98,17 +98,14 @@ defmodule Ariadne.Flow.Store.InMemory do
 
   defp consume_next(agent, %StoredEventReactor{name: name} = reactor, when_busy) do
     case holding_consume_lock(agent, name, when_busy, fn -> consume_locked(agent, reactor) end) do
-      :busy -> {:busy, checkpoint(agent, name) || 0}
+      :busy -> Consumption.busy_outcome(__MODULE__, agent, reactor)
       outcome -> outcome
     end
   end
 
-  defp consume_locked(agent, %StoredEventReactor{name: name, handler: handler} = reactor) do
+  defp consume_locked(agent, %StoredEventReactor{name: name} = reactor) do
     transaction(agent, fn ->
-      {prior_position, events} =
-        Agent.get(agent, &State.unconsumed(&1, reactor, Consumption.lookahead()))
-
-      Consumption.next(events, prior_position, handler, &put_checkpoint(agent, name, &1))
+      Consumption.step(__MODULE__, agent, reactor, &put_checkpoint(agent, name, &1))
     end)
   end
 

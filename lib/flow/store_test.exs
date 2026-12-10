@@ -11,6 +11,7 @@ defmodule Ariadne.Flow.StoreTest do
   alias Ariadne.Flow.Store.Record
   alias Ariadne.Flow.Store.SequencedRecord
   alias Ariadne.Flow.Store.StoredEventReactor
+  alias Ariadne.Flow.Test.UnboxedStore
   alias Ecto.Adapters.SQL.Sandbox
   @created_at ~U[2025-09-10 11:09:49.647209Z]
 
@@ -910,6 +911,58 @@ defmodule Ariadne.Flow.StoreTest do
       assert %ConsumeResult{status: :ok} = Task.await(waiter)
       assert Store.checkpoint(store, name) == position
     end
+
+    test "hands the reactor to the consume waiting for it between two events",
+         %{store: store} do
+      shared = shared_store(store)
+      name = unique_name("handover")
+      test_pid = self()
+
+      [first, second, third] =
+        on_shared_store(shared, fn ->
+          Enum.map(1..3, fn _ -> append_position!(shared, "ItemAdded") end)
+        end)
+
+      gated =
+        async_on_shared_store(shared, fn ->
+          Store.consume(
+            shared,
+            StoredEventReactor.new(%{
+              name: name,
+              query: @item_added,
+              handler: holding_at(test_pid, first, recording_handler(test_pid, :gated))
+            })
+          )
+        end)
+
+      assert_receive :holding
+
+      waiting =
+        async_on_shared_store(shared, fn ->
+          Store.consume(
+            shared,
+            StoredEventReactor.new(%{
+              name: name,
+              query: @item_added,
+              handler: recording_handler(test_pid, :waiting)
+            })
+          )
+        end)
+
+      refute_receive {:got, _, _}, 100
+      send(gated.pid, :release)
+
+      assert %ConsumeResult{status: :busy, processed: 1, last_position: ^first} =
+               Task.await(gated)
+
+      assert %ConsumeResult{status: :ok, processed: 2, last_position: ^third} =
+               Task.await(waiting)
+
+      assert_received {:got, :gated, %{position: ^first}}
+      assert_received {:got, :waiting, %{position: ^second}}
+      assert_received {:got, :waiting, %{position: ^third}}
+      refute_received {:got, _, _}
+    end
   end
 
   describe "checkpoint/2" do
@@ -1242,6 +1295,26 @@ defmodule Ariadne.Flow.StoreTest do
   end
 
   defp async_on_store(%Store{}, fun), do: Task.async(fun)
+
+  defp shared_store(%Store{module: Store.Postgres}), do: UnboxedStore.unique("shared")
+  defp shared_store(%Store{} = store), do: store
+
+  defp on_shared_store(%Store{module: Store.Postgres}, fun), do: UnboxedStore.unboxed(fun)
+  defp on_shared_store(%Store{}, fun), do: fun.()
+
+  defp async_on_shared_store(store, fun), do: Task.async(fn -> on_shared_store(store, fun) end)
+
+  defp holding_at(test_pid, position, handler) do
+    fn [event] = events ->
+      if event.position == position, do: hold(test_pid)
+      handler.(events)
+    end
+  end
+
+  defp hold(test_pid) do
+    send(test_pid, :holding)
+    await_release()
+  end
 
   defp await_release do
     receive do
