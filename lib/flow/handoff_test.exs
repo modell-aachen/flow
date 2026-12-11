@@ -161,8 +161,8 @@ defmodule Ariadne.Flow.HandoffTest do
       Enum.map(reactor_runs, fn reactor_run ->
         reactor_run
         |> ReactorRun.dump()
-        |> Jason.encode!()
-        |> Jason.decode!()
+        |> JSON.encode!()
+        |> JSON.decode!()
         |> ReactorRun.load()
       end)
     end

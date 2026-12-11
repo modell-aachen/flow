@@ -22,8 +22,8 @@ defmodule Ariadne.Flow.Event.DefaultEncoderTest do
 
     store_data =
       data
-      |> Jason.encode!()
-      |> Jason.decode!()
+      |> JSON.encode!()
+      |> JSON.decode!()
 
     Event.decode(struct(module), store_data, %{})
   end

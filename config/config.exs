@@ -26,6 +26,8 @@ config :ariadne_flow, Ariadne.Flow.Store.Speedrun.Repo,
   ownership_timeout: 300_000,
   priv: "priv/speedrun_repo"
 
+config :postgrex, :json_library, JSON
+
 config :ariadne_flow, ecto_repos: [Ariadne.Flow.Test.Repo]
 
 config :logger, level: :warning
