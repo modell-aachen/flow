@@ -6,6 +6,7 @@ defmodule Ariadne.Flow.Store.InMemory do
   alias Ariadne.Flow.Store.Backend
   alias Ariadne.Flow.Store.Consumption
   alias Ariadne.Flow.Store.InMemory.State
+  alias Ariadne.Flow.Store.Record
   alias Ariadne.Flow.Store.StoredEventReactor
 
   @enforce_keys [:agent, :context]
@@ -21,6 +22,9 @@ defmodule Ariadne.Flow.Store.InMemory do
 
   `:context` labels the store in its telemetry metadata and defaults to `"default"`. It
   isolates nothing: every store is its own scope, whatever its context.
+
+  Event data and metadata go through Elixir's `JSON` on append, so they come back
+  with string keys and JSON values, as the Postgres store's jsonb returns them.
   """
   @impl Backend
   def init(opts \\ []) do
@@ -36,8 +40,11 @@ defmodule Ariadne.Flow.Store.InMemory do
 
   @impl Backend
   def append(%__MODULE__{agent: agent}, events, opts) do
+    records = Enum.map(List.wrap(events), &record_through_json/1)
+    opts = Keyword.update(opts, :metadata, %{}, &through_json/1)
+
     Agent.get_and_update(agent, fn state ->
-      case State.append(state, events, opts) do
+      case State.append(state, records, opts) do
         {:ok, new_state, appended_events} ->
           {{:ok, %{events: appended_events}}, new_state}
 
@@ -106,6 +113,11 @@ defmodule Ariadne.Flow.Store.InMemory do
               "no in-memory store is registered under #{inspect(key)} on this node"
     end
   end
+
+  defp record_through_json(%Record{data: data} = record),
+    do: %Record{record | data: through_json(data)}
+
+  defp through_json(term), do: JSON.decode!(JSON.encode!(term))
 
   defp own_key do
     if Process.whereis(@registry), do: {:ok, existing_or_new_key()}, else: :no_registry

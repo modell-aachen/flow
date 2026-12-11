@@ -24,10 +24,7 @@ defmodule Ariadne.Flow.Test.Gwt.Helpers do
   defp envelope(%type{} = event, metadata, position) do
     %{data: data, tags: tags} = Event.encode(event)
 
-    store_data =
-      data
-      |> Jason.encode!()
-      |> Jason.decode!()
+    store_data = JSON.decode!(JSON.encode!(data))
 
     %Envelope{
       event: Event.decode(event, store_data, %{}),
