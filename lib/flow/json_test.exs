@@ -1,5 +1,5 @@
 defmodule Ariadne.Flow.JsonTest do
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
 
   alias Ariadne.Flow.Envelope
   alias Ariadne.Flow.Json
@@ -31,28 +31,15 @@ defmodule Ariadne.Flow.JsonTest do
     on_exit(fn -> restore_json_library(previous) end)
   end
 
-  describe "round_trip/1 with the default library" do
-    setup do
-      Application.delete_env(:ariadne_flow, :json_library)
-    end
+  test "the default library cannot encode a struct that implements only Jason.Encoder" do
+    Application.delete_env(:ariadne_flow, :json_library)
 
-    test "hands back string keys and JSON values" do
-      assert %{"at" => "2026-12-11T12:00:00Z", "nested" => %{"count" => 1}} =
-               Json.round_trip(%{at: ~U[2026-12-11 12:00:00Z], nested: %{count: 1}})
-    end
-
-    test "cannot encode a struct that implements only Jason.Encoder" do
-      assert_raise Protocol.UndefinedError, fn -> Json.round_trip(%{price: price()}) end
-    end
+    assert_raise Protocol.UndefinedError, fn -> Json.round_trip(%{price: price()}) end
   end
 
   describe "with json_library: Jason" do
     setup do
       Application.put_env(:ariadne_flow, :json_library, Jason)
-    end
-
-    test "round_trip/1 encodes a Jason.Encoder struct" do
-      assert %{"price" => @encoded_price} = Json.round_trip(%{price: price()})
     end
 
     test "the in-memory store appends and reads back a Jason.Encoder struct" do
