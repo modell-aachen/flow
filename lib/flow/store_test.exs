@@ -1133,6 +1133,15 @@ defmodule Ariadne.Flow.StoreTest do
       assert Store.read(reloaded) == Store.read(store)
     end
 
+    test "dump a store to the same value every time, even concurrently", %{store: store} do
+      dumps =
+        1..8
+        |> Task.async_stream(fn _ -> Store.dump(store) end)
+        |> Enum.map(fn {:ok, dump} -> dump end)
+
+      assert [_dump] = Enum.uniq(dumps)
+    end
+
     test "dump the backend module name", %{store: store} do
       %{"module" => module} = Store.dump(store)
 
