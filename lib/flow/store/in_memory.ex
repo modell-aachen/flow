@@ -23,7 +23,7 @@ defmodule Ariadne.Flow.Store.InMemory do
   `:context` labels the store in its telemetry metadata and defaults to `"default"`. It
   isolates nothing: every store is its own scope, whatever its context.
 
-  Event data and metadata go through Postgrex's JSON library on append, so they come back
+  Event data and metadata go through Elixir's `JSON` on append, so they come back
   with string keys and JSON values, as the Postgres store's jsonb returns them.
   """
   @impl Backend
@@ -117,10 +117,7 @@ defmodule Ariadne.Flow.Store.InMemory do
   defp record_through_json(%Record{data: data} = record),
     do: %Record{record | data: through_json(data)}
 
-  defp through_json(term) do
-    json_library = Application.get_env(:postgrex, :json_library, Jason)
-    json_library.decode!(json_library.encode!(term))
-  end
+  defp through_json(term), do: JSON.decode!(JSON.encode!(term))
 
   defp own_key do
     if Process.whereis(@registry), do: {:ok, existing_or_new_key()}, else: :no_registry
