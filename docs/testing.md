@@ -121,18 +121,18 @@ A test that dispatches commands or runs reactors needs a store. `Ariadne.Flow.Te
 ExUnit.start()
 ```
 
-Then check out a store under whatever identifies it in your application — typically the `prefix` and `context` a Postgres store would get from `init/1`:
+Then check out a store with the `prefix` and `context` a Postgres store would get from `init/1`, with the same defaults, `"public"` and `"default"`:
 
 ```elixir
 alias Ariadne.Flow.Test.Sandbox
 
 test "starts empty" do
-  store = Sandbox.checkout({"public", "courses"}, context: "courses")
+  store = Sandbox.checkout(prefix: "public", context: "courses")
 
   assert %{events: []} = Ariadne.Flow.Store.read(store)
 end
 ```
 
-The first checkout in a test creates the store with the given options and the same key returns it again for the rest of the test; another key gives another store. The store belongs to the test process: a process started with `$callers` — a `Task`, and whatever else follows the convention the Ecto SQL sandbox relies on — reaches the same store under the same key, and a store such a process creates first outlives it. When the test exits, its stores stop and their keys are gone. Without the registry, `checkout/2` raises an `ArgumentError` naming what to start.
+The first checkout of a prefix and context in a test creates a store labelled with that context, and later checkouts of the same pair return it for the rest of the test; another prefix or context gives another store, as it would in Postgres. The store belongs to the test process: a process started with `$callers` — a `Task`, and whatever else follows the convention the Ecto SQL sandbox relies on — checks out the same store for the same pair, and a store such a process creates first outlives it. When the test exits, its stores stop. Without the registry, `checkout/1` raises an `ArgumentError` naming what to start.
 
 Whether a test uses an in-memory store or Postgres is up to the application.
