@@ -119,12 +119,7 @@ defmodule Ariadne.Flow.StoreTest do
              } = Store.read(store)
     end
 
-    test "hands data and metadata back the way jsonb does", %{
-      store: store,
-      store_module: store_module
-    } do
-      store = json_store(store_module, store)
-
+    test "hands data and metadata back the way jsonb does", %{store: store} do
       Store.append(
         store,
         %Record{
@@ -1225,11 +1220,6 @@ defmodule Ariadne.Flow.StoreTest do
 
     on_exit(fn -> :telemetry.detach(handler_id) end)
   end
-
-  defp json_store(Ariadne.Flow.Store.InMemory = store_module, _store),
-    do: store_module.init(json: true)
-
-  defp json_store(Ariadne.Flow.Store.Postgres, store), do: store
 
   defp assert_backend_metadata(Ariadne.Flow.Store.Postgres, metadata) do
     assert %{prefix: "postgres_store_test_schema", context: "default"} = metadata
