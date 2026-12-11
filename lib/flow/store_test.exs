@@ -1118,6 +1118,21 @@ defmodule Ariadne.Flow.StoreTest do
       assert Store.read(reloaded) == Store.read(store)
     end
 
+    test "survive a JSON round trip", %{store: store} do
+      Store.append(store, [
+        %Record{type: "PageCreated", data: %{"title" => "Page 1"}, tags: []}
+      ])
+
+      reloaded =
+        store
+        |> Store.dump()
+        |> Jason.encode!()
+        |> Jason.decode!()
+        |> Store.load()
+
+      assert Store.read(reloaded) == Store.read(store)
+    end
+
     test "dump the backend module name", %{store: store} do
       %{"module" => module} = Store.dump(store)
 
