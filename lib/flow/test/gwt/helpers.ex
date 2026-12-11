@@ -4,6 +4,7 @@ defmodule Ariadne.Flow.Test.Gwt.Helpers do
   alias Ariadne.Flow.Envelope
   alias Ariadne.Flow.Event
   alias Ariadne.Flow.Event.Type
+  alias Ariadne.Flow.Json
   alias Ariadne.Flow.Reactor
 
   @default_created_at ~U[2000-01-01 12:00:00Z]
@@ -24,7 +25,7 @@ defmodule Ariadne.Flow.Test.Gwt.Helpers do
   defp envelope(%type{} = event, metadata, position) do
     %{data: data, tags: tags} = Event.encode(event)
 
-    store_data = JSON.decode!(JSON.encode!(data))
+    store_data = Json.round_trip(data)
 
     %Envelope{
       event: Event.decode(event, store_data, %{}),
