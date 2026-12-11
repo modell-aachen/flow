@@ -114,23 +114,25 @@ Each given event still passes through the reducer's filter just like an event re
 
 ## Stores in tests
 
-A test that dispatches commands or runs reactors needs a store. `Ariadne.Flow.Test.InMemoryStores` gives each test its own in-memory one. Start the store registry once, in `test_helper.exs`:
+A test that dispatches commands or runs reactors needs a store. `Ariadne.Flow.Test.Sandbox` gives each test its own in-memory one. Start the store registry once, in `test_helper.exs`:
 
 ```elixir
 {:ok, _supervisor} = Supervisor.start_link([Ariadne.Flow.Store.InMemory], strategy: :one_for_one)
 ExUnit.start()
 ```
 
-Then ask for a store by whatever separates stores in your application — a tenant, a context:
+Then check out a store under whatever separates stores in your application — a tenant, a context:
 
 ```elixir
+alias Ariadne.Flow.Test.Sandbox
+
 test "starts empty" do
-  store = InMemoryStores.store({:tenant, "acme"}, context: "courses")
+  store = Sandbox.checkout({:tenant, "acme"}, context: "courses")
 
   assert %{events: []} = Ariadne.Flow.Store.read(store)
 end
 ```
 
-The first call in a test creates the store with the given options and the same key returns it again for the rest of the test; another key gives another store. The store belongs to the test process: a process started with `$callers` — a `Task`, and whatever else follows the convention the Ecto SQL sandbox relies on — reaches the same store under the same key, and a store such a process creates first outlives it. When the test exits, its stores stop and their keys are gone. Without the registry, `store/2` raises an `ArgumentError` naming what to start.
+The first checkout in a test creates the store with the given options and the same key returns it again for the rest of the test; another key gives another store. The store belongs to the test process: a process started with `$callers` — a `Task`, and whatever else follows the convention the Ecto SQL sandbox relies on — reaches the same store under the same key, and a store such a process creates first outlives it. When the test exits, its stores stop and their keys are gone. Without the registry, `checkout/2` raises an `ArgumentError` naming what to start.
 
 Whether a test uses an in-memory store or Postgres is up to the application.

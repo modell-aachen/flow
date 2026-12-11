@@ -1,10 +1,10 @@
-defmodule Ariadne.Flow.Test.InMemoryStores do
+defmodule Ariadne.Flow.Test.Sandbox do
   @moduledoc false
 
   alias Ariadne.Flow.Store
   alias Ariadne.Flow.Store.InMemory
 
-  def store(key, opts \\ []) do
+  def checkout(key, opts \\ []) do
     registry = InMemory.registry()
     owner = List.last([self() | Process.get(:"$callers", [])])
     name = {__MODULE__, owner, key}

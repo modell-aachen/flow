@@ -1,34 +1,34 @@
-defmodule Ariadne.Flow.Test.InMemoryStoresTest do
+defmodule Ariadne.Flow.Test.SandboxTest do
   use ExUnit.Case, async: true
 
   alias Ariadne.Flow.Store
   alias Ariadne.Flow.Store.InMemory
   alias Ariadne.Flow.Test.BarePeer
-  alias Ariadne.Flow.Test.InMemoryStores
+  alias Ariadne.Flow.Test.Sandbox
 
   test "gives a test the same store for the same key and another for another key" do
-    store = InMemoryStores.store(:tenant_a)
+    store = Sandbox.checkout(:tenant_a)
 
-    assert InMemoryStores.store(:tenant_a) == store
-    refute InMemoryStores.store(:tenant_b) == store
+    assert Sandbox.checkout(:tenant_a) == store
+    refute Sandbox.checkout(:tenant_b) == store
   end
 
   test "creates the store with the given options" do
     assert %Store{config: %InMemory{context: "billing"}} =
-             InMemoryStores.store(:tenant_a, context: "billing")
+             Sandbox.checkout(:tenant_a, context: "billing")
   end
 
   test "gives a task started by the test the test's store" do
-    store = InMemoryStores.store(:tenant_a)
+    store = Sandbox.checkout(:tenant_a)
 
-    assert store == Task.await(Task.async(fn -> InMemoryStores.store(:tenant_a) end))
+    assert store == Task.await(Task.async(fn -> Sandbox.checkout(:tenant_a) end))
   end
 
   test "keeps a store a task created first alive after the task exits" do
-    store = Task.await(Task.async(fn -> InMemoryStores.store(:tenant_a) end))
+    store = Task.await(Task.async(fn -> Sandbox.checkout(:tenant_a) end))
 
     assert Process.alive?(agent(store))
-    assert InMemoryStores.store(:tenant_a) == store
+    assert Sandbox.checkout(:tenant_a) == store
   end
 
   test "stops a store and drops its key when its owner exits" do
@@ -38,7 +38,7 @@ defmodule Ariadne.Flow.Test.InMemoryStoresTest do
     Process.exit(owner, :shutdown)
 
     assert_receive {:DOWN, ^monitor, :process, _agent, _reason}
-    assert key_dropped?({InMemoryStores, owner, :tenant_a})
+    assert key_dropped?({Sandbox, owner, :tenant_a})
   end
 
   test "ends concurrent first calls with one store" do
@@ -47,7 +47,7 @@ defmodule Ariadne.Flow.Test.InMemoryStoresTest do
     tasks =
       for _caller <- 1..20 do
         Task.async(fn ->
-          receive do: (:go -> InMemoryStores.store(:tenant_a))
+          receive do: (:go -> Sandbox.checkout(:tenant_a))
         end)
       end
 
@@ -57,14 +57,14 @@ defmodule Ariadne.Flow.Test.InMemoryStoresTest do
     assert [_one] = Enum.uniq(stores)
 
     assert [{_agent, _store}] =
-             Registry.lookup(InMemory.registry(), {InMemoryStores, test_pid, :tenant_a})
+             Registry.lookup(InMemory.registry(), {Sandbox, test_pid, :tenant_a})
   end
 
   test "refuses without the registry, naming what to start" do
     peer = BarePeer.start_link()
 
     assert_raise ArgumentError, ~r/start Ariadne\.Flow\.Store\.InMemory under a supervisor/, fn ->
-      :peer.call(peer, InMemoryStores, :store, [:tenant_a])
+      :peer.call(peer, Sandbox, :checkout, [:tenant_a])
     end
   end
 
@@ -73,7 +73,7 @@ defmodule Ariadne.Flow.Test.InMemoryStoresTest do
 
     owner =
       spawn(fn ->
-        send(test_pid, {:store, InMemoryStores.store(key)})
+        send(test_pid, {:store, Sandbox.checkout(key)})
         Process.sleep(:infinity)
       end)
 
