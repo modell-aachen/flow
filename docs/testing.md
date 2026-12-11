@@ -121,13 +121,13 @@ A test that dispatches commands or runs reactors needs a store. `Ariadne.Flow.Te
 ExUnit.start()
 ```
 
-Then check out a store under whatever separates stores in your application — a tenant, a context:
+Then check out a store under whatever identifies it in your application — typically the `prefix` and `context` a Postgres store would get from `init/1`:
 
 ```elixir
 alias Ariadne.Flow.Test.Sandbox
 
 test "starts empty" do
-  store = Sandbox.checkout({:tenant, "acme"}, context: "courses")
+  store = Sandbox.checkout({"public", "courses"}, context: "courses")
 
   assert %{events: []} = Ariadne.Flow.Store.read(store)
 end
