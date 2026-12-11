@@ -1142,11 +1142,35 @@ defmodule Ariadne.Flow.StoreTest do
       assert [_dump] = Enum.uniq(dumps)
     end
 
+    test "keep the store's context", %{store_module: store_module} do
+      attach_telemetry([[:ariadne, :flow, :store, :read, :stop]])
+
+      store_module
+      |> store_with_context("tenant-a")
+      |> Store.dump()
+      |> Store.load()
+      |> Store.read()
+
+      assert_receive {:telemetry, [:ariadne, :flow, :store, :read, :stop], _,
+                      %{context: "tenant-a"}}
+    end
+
     test "dump the backend module name", %{store: store} do
       %{"module" => module} = Store.dump(store)
 
       assert module == "Elixir.Ariadne.Flow.Store." <> module_suffix(store)
     end
+  end
+
+  defp store_with_context(Ariadne.Flow.Store.InMemory, context),
+    do: Ariadne.Flow.Store.InMemory.init(context: context)
+
+  defp store_with_context(Ariadne.Flow.Store.Postgres, context) do
+    Ariadne.Flow.Store.Postgres.init(
+      repo: Ariadne.Flow.Test.Repo,
+      prefix: "postgres_store_test_schema",
+      context: context
+    )
   end
 
   defp module_suffix(%Store{module: module}) do
@@ -1175,5 +1199,7 @@ defmodule Ariadne.Flow.StoreTest do
     assert %{prefix: "postgres_store_test_schema", context: "default"} = metadata
   end
 
-  defp assert_backend_metadata(_backend, _metadata), do: :ok
+  defp assert_backend_metadata(Ariadne.Flow.Store.InMemory, metadata) do
+    assert %{context: "default"} = metadata
+  end
 end

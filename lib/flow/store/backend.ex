@@ -182,10 +182,11 @@ defmodule Ariadne.Flow.Store.Backend do
 
   How far the dumped form travels is the backend's own property, not something this
   contract fixes. `Ariadne.Flow.Store.Postgres` dumps a map of strings and survives
-  whatever a job system stores it in. `Ariadne.Flow.Store.InMemory` dumps a string key
-  that survives JSON but loads back only on the node that built it, and dumping needs
-  its registry started: `Ariadne.Flow.Store.InMemory` under a supervisor. A scheduler that hands a store to another
-  node is the one that needs a backend whose dumped form survives the trip.
+  whatever a job system stores it in. `Ariadne.Flow.Store.InMemory` dumps a map of
+  strings, its context and a key, that survives JSON but loads back only on the node
+  that built it, and dumping needs its registry started: `Ariadne.Flow.Store.InMemory`
+  under a supervisor. A scheduler that hands a store to another node is the one that
+  needs a backend whose dumped form survives the trip.
   """
   @callback dump(config()) :: term()
 

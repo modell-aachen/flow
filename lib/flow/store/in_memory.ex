@@ -8,27 +8,34 @@ defmodule Ariadne.Flow.Store.InMemory do
   alias Ariadne.Flow.Store.InMemory.State
   alias Ariadne.Flow.Store.StoredEventReactor
 
+  @enforce_keys [:agent, :context]
+  defstruct [:agent, :context]
+
   @unlocked :"$ariadne_flow_consume_unlocked"
   @registry Ariadne.Flow.Store.InMemory.Registry
 
   def child_spec(_opts), do: Registry.child_spec(keys: :unique, name: @registry)
 
   @doc """
-  Starts an empty store, linked to the calling process. It takes no options.
+  Starts an empty store, linked to the calling process.
+
+  `:context` labels the store in its telemetry metadata and defaults to `"default"`. It
+  isolates nothing: every store is its own scope, whatever its context.
   """
   @impl Backend
   def init(opts \\ []) do
     {:ok, agent} = Agent.start_link(fn -> State.init(opts) end)
-    %Store{module: __MODULE__, config: agent}
+    config = %__MODULE__{agent: agent, context: Keyword.get(opts, :context, "default")}
+    %Store{module: __MODULE__, config: config}
   end
 
   @impl Backend
-  def read(agent, query, opts) do
+  def read(%__MODULE__{agent: agent}, query, opts) do
     Agent.get(agent, &State.read(&1, query, opts))
   end
 
   @impl Backend
-  def append(agent, events, opts) do
+  def append(%__MODULE__{agent: agent}, events, opts) do
     Agent.get_and_update(agent, fn state ->
       case State.append(state, events, opts) do
         {:ok, new_state, appended_events} ->
@@ -41,45 +48,45 @@ defmodule Ariadne.Flow.Store.InMemory do
   end
 
   @impl Backend
-  def count(agent) do
+  def count(%__MODULE__{agent: agent}) do
     Agent.get(agent, &State.count/1)
   end
 
   # The handler runs in the calling process rather than in the agent callback, so it can
   # reach the store it is consuming from — read it, append to it, dispatch into it.
   @impl Backend
-  def consume(agent, %StoredEventReactor{} = reactor, opts) do
-    Consumption.run(Keyword.get(opts, :when_busy, :wait), &consume_next(agent, reactor, &1))
+  def consume(%__MODULE__{} = config, %StoredEventReactor{} = reactor, opts) do
+    Consumption.run(Keyword.get(opts, :when_busy, :wait), &consume_next(config, reactor, &1))
   end
 
   @impl Backend
-  def checkpoint(agent, name) do
+  def checkpoint(%__MODULE__{agent: agent}, name) do
     Agent.get(agent, &State.checkpoint(&1, name))
   end
 
   @impl Backend
-  def init_checkpoints(agent, checkpoints) do
+  def init_checkpoints(%__MODULE__{agent: agent}, checkpoints) do
     Agent.get_and_update(agent, &State.init_checkpoints(&1, checkpoints))
   end
 
   @impl Backend
-  def transaction(agent, fun) when is_function(fun, 0) do
-    if in_transaction?(agent), do: fun.(), else: rolling_back_on_raise(agent, fun)
+  def transaction(%__MODULE__{agent: agent} = config, fun) when is_function(fun, 0) do
+    if in_transaction?(config), do: fun.(), else: rolling_back_on_raise(agent, fun)
   end
 
   # The transaction is the calling process's, so whether one is open is process-local
   # state — the agent holds the events, not who is currently writing them.
   @impl Backend
-  def in_transaction?(agent), do: Process.get(transaction_key(agent), false)
+  def in_transaction?(%__MODULE__{agent: agent}), do: Process.get(transaction_key(agent), false)
 
   @impl Backend
-  def telemetry_metadata(_agent), do: %{}
+  def telemetry_metadata(%__MODULE__{context: context}), do: %{context: context}
 
   @impl Backend
-  def dump(agent) do
+  def dump(%__MODULE__{agent: agent, context: context}) do
     case Agent.get(agent, fn _state -> own_key() end) do
       {:ok, key} ->
-        key
+        %{"key" => key, "context" => context}
 
       :no_registry ->
         raise ArgumentError,
@@ -89,10 +96,10 @@ defmodule Ariadne.Flow.Store.InMemory do
   end
 
   @impl Backend
-  def load(key) when is_binary(key) do
+  def load(%{"key" => key, "context" => context}) when is_binary(key) do
     with [{agent, _value}] <- Registry.lookup(@registry, key),
          true <- Process.alive?(agent) do
-      agent
+      %__MODULE__{agent: agent, context: context}
     else
       _gone ->
         raise ArgumentError,
@@ -132,16 +139,23 @@ defmodule Ariadne.Flow.Store.InMemory do
     end
   end
 
-  defp consume_next(agent, %StoredEventReactor{name: name} = reactor, when_busy) do
-    case holding_consume_lock(agent, name, when_busy, fn -> consume_locked(agent, reactor) end) do
-      :busy -> Consumption.busy_outcome(__MODULE__, agent, reactor)
+  defp consume_next(
+         %__MODULE__{agent: agent} = config,
+         %StoredEventReactor{name: name} = reactor,
+         when_busy
+       ) do
+    case holding_consume_lock(agent, name, when_busy, fn -> consume_locked(config, reactor) end) do
+      :busy -> Consumption.busy_outcome(__MODULE__, config, reactor)
       outcome -> outcome
     end
   end
 
-  defp consume_locked(agent, %StoredEventReactor{name: name} = reactor) do
-    transaction(agent, fn ->
-      Consumption.step(__MODULE__, agent, reactor, &put_checkpoint(agent, name, &1))
+  defp consume_locked(
+         %__MODULE__{agent: agent} = config,
+         %StoredEventReactor{name: name} = reactor
+       ) do
+    transaction(config, fn ->
+      Consumption.step(__MODULE__, config, reactor, &put_checkpoint(agent, name, &1))
     end)
   end
 
