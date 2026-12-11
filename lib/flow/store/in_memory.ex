@@ -6,10 +6,11 @@ defmodule Ariadne.Flow.Store.InMemory do
   alias Ariadne.Flow.Store.Backend
   alias Ariadne.Flow.Store.Consumption
   alias Ariadne.Flow.Store.InMemory.State
+  alias Ariadne.Flow.Store.Record
   alias Ariadne.Flow.Store.StoredEventReactor
 
-  @enforce_keys [:agent, :context]
-  defstruct [:agent, :context]
+  @enforce_keys [:agent, :context, :json]
+  defstruct [:agent, :context, :json]
 
   @unlocked :"$ariadne_flow_consume_unlocked"
   @registry Ariadne.Flow.Store.InMemory.Registry
@@ -21,11 +22,21 @@ defmodule Ariadne.Flow.Store.InMemory do
 
   `:context` labels the store in its telemetry metadata and defaults to `"default"`. It
   isolates nothing: every store is its own scope, whatever its context.
+
+  `json: true` runs event data and metadata through Postgrex's JSON library on append, so
+  they come back with string keys and JSON values, as the Postgres store's jsonb returns
+  them. It defaults to `false`, handing back the terms that were appended.
   """
   @impl Backend
   def init(opts \\ []) do
     {:ok, agent} = Agent.start_link(fn -> State.init(opts) end)
-    config = %__MODULE__{agent: agent, context: Keyword.get(opts, :context, "default")}
+
+    config = %__MODULE__{
+      agent: agent,
+      context: Keyword.get(opts, :context, "default"),
+      json: Keyword.get(opts, :json, false)
+    }
+
     %Store{module: __MODULE__, config: config}
   end
 
@@ -35,7 +46,9 @@ defmodule Ariadne.Flow.Store.InMemory do
   end
 
   @impl Backend
-  def append(%__MODULE__{agent: agent}, events, opts) do
+  def append(%__MODULE__{agent: agent, json: json}, events, opts) do
+    {events, opts} = stored_shape(json, events, opts)
+
     Agent.get_and_update(agent, fn state ->
       case State.append(state, events, opts) do
         {:ok, new_state, appended_events} ->
@@ -83,10 +96,10 @@ defmodule Ariadne.Flow.Store.InMemory do
   def telemetry_metadata(%__MODULE__{context: context}), do: %{context: context}
 
   @impl Backend
-  def dump(%__MODULE__{agent: agent, context: context}) do
+  def dump(%__MODULE__{agent: agent, context: context, json: json}) do
     case Agent.get(agent, fn _state -> own_key() end) do
       {:ok, key} ->
-        %{"key" => key, "context" => context}
+        %{"key" => key, "context" => context, "json" => json}
 
       :no_registry ->
         raise ArgumentError,
@@ -96,15 +109,30 @@ defmodule Ariadne.Flow.Store.InMemory do
   end
 
   @impl Backend
-  def load(%{"key" => key, "context" => context}) when is_binary(key) do
+  def load(%{"key" => key, "context" => context, "json" => json}) when is_binary(key) do
     with [{agent, _value}] <- Registry.lookup(@registry, key),
          true <- Process.alive?(agent) do
-      %__MODULE__{agent: agent, context: context}
+      %__MODULE__{agent: agent, context: context, json: json}
     else
       _gone ->
         raise ArgumentError,
               "no in-memory store is registered under #{inspect(key)} on this node"
     end
+  end
+
+  defp stored_shape(false, events, opts), do: {events, opts}
+
+  defp stored_shape(true, events, opts) do
+    records = Enum.map(List.wrap(events), &record_through_json/1)
+    {records, Keyword.update(opts, :metadata, %{}, &through_json/1)}
+  end
+
+  defp record_through_json(%Record{data: data} = record),
+    do: %Record{record | data: through_json(data)}
+
+  defp through_json(term) do
+    json_library = Application.get_env(:postgrex, :json_library, Jason)
+    json_library.decode!(json_library.encode!(term))
   end
 
   defp own_key do

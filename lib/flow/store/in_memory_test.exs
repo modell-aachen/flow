@@ -83,6 +83,18 @@ defmodule Ariadne.Flow.Store.InMemoryTest do
       assert %Store{config: %InMemory{context: "default"}} = InMemory.init()
     end
 
+    test "hands back the terms it was given without :json" do
+      store = InMemory.init()
+      data = %{title: "Page 1", published_at: ~U[2025-09-10 11:09:49.647209Z]}
+
+      Store.append(store, [%Record{type: "ItemAdded", data: data, tags: []}],
+        metadata: %{user_id: "user-123"}
+      )
+
+      assert %{events: [%{record: %Record{data: ^data}, metadata: %{user_id: "user-123"}}]} =
+               Store.read(store)
+    end
+
     test "keeps two stores with the same context apart" do
       store = InMemory.init(context: "shared")
       other = InMemory.init(context: "shared")
@@ -94,6 +106,16 @@ defmodule Ariadne.Flow.Store.InMemoryTest do
   end
 
   describe "dump/1 and load/1" do
+    test "keep the :json setting across a JSON round trip" do
+      for json <- [true, false] do
+        %Store{config: config} = InMemory.init(json: json)
+
+        dumped = Jason.encode!(InMemory.dump(config))
+
+        assert %InMemory{json: ^json} = InMemory.load(Jason.decode!(dumped))
+      end
+    end
+
     test "refuse to load the key of a store that has stopped" do
       %Store{config: %InMemory{agent: agent} = config} = InMemory.init()
       %{"key" => key} = dumped = InMemory.dump(config)
