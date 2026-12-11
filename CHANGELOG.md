@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.15.0](https://github.com/modell-aachen/flow/compare/v0.14.0...v0.15.0) (2026-12-11)
+
+
+### ⚠ BREAKING CHANGES
+
+* Flow no longer pulls in Jason. An application that does not depend on Jason itself sets config :postgrex, :json_library, JSON for the Postgres store.
+
+### Features
+
+* configure the JSON library Flow round-trips through ([#82](https://github.com/modell-aachen/flow/issues/82)) ([54c5051](https://github.com/modell-aachen/flow/commit/54c50518909284db31cb1a98aad53ff3141d56d7))
+* drop Jason as a runtime dependency ([#85](https://github.com/modell-aachen/flow/issues/85)) ([e559d0b](https://github.com/modell-aachen/flow/commit/e559d0b5df50f436f2ed484b3b06c0e7af91bd42))
+
 ## [0.14.0](https://github.com/modell-aachen/flow/compare/v0.13.0...v0.14.0) (2026-12-11)
 
 
