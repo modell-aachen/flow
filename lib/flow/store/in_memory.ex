@@ -9,6 +9,9 @@ defmodule Ariadne.Flow.Store.InMemory do
   alias Ariadne.Flow.Store.StoredEventReactor
 
   @unlocked :"$ariadne_flow_consume_unlocked"
+  @registry Ariadne.Flow.Store.InMemory.Registry
+
+  def child_spec(_opts), do: Registry.child_spec(keys: :unique, name: @registry)
 
   @doc """
   Starts an empty store, linked to the calling process. It takes no options.
@@ -72,13 +75,47 @@ defmodule Ariadne.Flow.Store.InMemory do
   @impl Backend
   def telemetry_metadata(_agent), do: %{}
 
-  # The store's serialized form is the agent itself, so it round-trips only within
-  # the same node — for in-process schedulers, not for handing a store to another node.
   @impl Backend
-  def dump(agent), do: agent
+  def dump(agent) do
+    case Agent.get(agent, fn _state -> own_key() end) do
+      {:ok, key} ->
+        key
+
+      :no_registry ->
+        raise ArgumentError,
+              "dumping an in-memory store needs its registry: " <>
+                "start Ariadne.Flow.Store.InMemory under a supervisor"
+    end
+  end
 
   @impl Backend
-  def load(agent), do: agent
+  def load(key) when is_binary(key) do
+    with [{agent, _value}] <- Registry.lookup(@registry, key),
+         true <- Process.alive?(agent) do
+      agent
+    else
+      _gone ->
+        raise ArgumentError,
+              "no in-memory store is registered under #{inspect(key)} on this node"
+    end
+  end
+
+  defp own_key do
+    if Process.whereis(@registry), do: {:ok, existing_or_new_key()}, else: :no_registry
+  end
+
+  defp existing_or_new_key do
+    case Registry.keys(@registry, self()) do
+      [key] -> key
+      [] -> register_new_key()
+    end
+  end
+
+  defp register_new_key do
+    key = Base.url_encode64(:crypto.strong_rand_bytes(16), padding: false)
+    {:ok, _owner} = Registry.register(@registry, key, nil)
+    key
+  end
 
   defp rolling_back_on_raise(agent, fun) do
     snapshot = Agent.get(agent, & &1)

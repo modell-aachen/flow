@@ -78,6 +78,50 @@ defmodule Ariadne.Flow.Store.InMemoryTest do
     end
   end
 
+  describe "dump/1 and load/1" do
+    test "dump one store to the same key every time" do
+      store = InMemory.init()
+
+      keys =
+        1..8
+        |> Task.async_stream(fn _ -> InMemory.dump(store.config) end)
+        |> Enum.map(fn {:ok, key} -> key end)
+
+      assert [key] = Enum.uniq(keys)
+      assert is_binary(key)
+    end
+
+    test "dump different stores to different keys" do
+      refute InMemory.dump(InMemory.init().config) == InMemory.dump(InMemory.init().config)
+    end
+
+    test "refuse to load the key of a store that has stopped" do
+      %Store{config: agent} = InMemory.init()
+      key = InMemory.dump(agent)
+      Agent.stop(agent)
+
+      assert_raise ArgumentError, ~r/#{key}/, fn -> InMemory.load(key) end
+    end
+
+    test "refuse to dump without the registry, naming what to start" do
+      peer = start_bare_peer()
+      agent = :peer.call(peer, InMemory, :init, []).config
+
+      assert_raise ArgumentError,
+                   ~r/start Ariadne\.Flow\.Store\.InMemory under a supervisor/,
+                   fn ->
+                     :peer.call(peer, InMemory, :dump, [agent])
+                   end
+    end
+  end
+
+  defp start_bare_peer do
+    code_path_args = Enum.flat_map(:code.get_path(), &[~c"-pa", &1])
+    {:ok, peer, _node} = :peer.start_link(%{connection: :standard_io, args: code_path_args})
+    {:ok, _apps} = :peer.call(peer, Application, :ensure_all_started, [:elixir])
+    peer
+  end
+
   defp append!(store) do
     {:ok, %{events: [%{position: position}]}} =
       Store.append(store, [%Record{type: "ItemAdded", data: %{}, tags: []}])

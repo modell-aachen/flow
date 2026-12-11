@@ -114,7 +114,13 @@ The transaction also joins an ambient one — its own `transaction/2`, or, with 
 | `telemetry_metadata/1` | the metadata that identifies this storage on store telemetry |
 | `dump/1` and `load/1` | serialise the config, so a store can travel to a job system |
 
-Flow ships two backends. `Ariadne.Flow.Store.Postgres` is the one to run on. `Ariadne.Flow.Store.InMemory` keeps its events in an Agent, for tests and for anything else that wants a store without a database behind it; it dumps to the agent itself, so a store built from it round-trips within a node but cannot be handed to another one.
+Flow ships two backends. `Ariadne.Flow.Store.Postgres` is the one to run on. `Ariadne.Flow.Store.InMemory` keeps its events in an Agent, for tests and for anything else that wants a store without a database behind it. It dumps to a string key it registers its agent under, so the dump survives JSON — an Oban job's args, say — but loads back only on the node that built the store. Dumping needs that registry running, so an application that dumps an in-memory store starts it once:
+
+```elixir
+Supervisor.start_link([Ariadne.Flow.Store.InMemory], strategy: :one_for_one)
+```
+
+A store that is never dumped needs no registry, and a key loads nothing once its store has stopped.
 
 `init_checkpoints/2` is where a reactor's [`start_after_position`](application.html#reactors) stops being a declaration and becomes a position in the store. A dispatch calls it with its events appended but not yet committed, so *from now* means the events of that dispatch and nothing later. Two things follow for a backend implementing it: it must never move a checkpoint that already exists, and creating the missing ones has to be atomic against concurrent appends — which the Postgres backend gets for free, since the append lock it took is held until the transaction commits. The names it returns are the reactors this call [started](application.html#reactors) in the store, so they must be exactly the checkpoints *this* call inserted: of two calls racing on the same name, the one that finds the checkpoint already there reports nothing for it. The Postgres backend gets that from `ON CONFLICT DO NOTHING ... RETURNING`, which returns only the rows it inserted. `consume/3` correspondingly knows nothing about declarations: it resumes from the checkpoint, or from the origin for a reactor nobody ever declared to this store.
 
