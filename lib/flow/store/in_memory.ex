@@ -2,6 +2,7 @@ defmodule Ariadne.Flow.Store.InMemory do
   @moduledoc false
   @behaviour Ariadne.Flow.Store.Backend
 
+  alias Ariadne.Flow.Json
   alias Ariadne.Flow.Store
   alias Ariadne.Flow.Store.Backend
   alias Ariadne.Flow.Store.Consumption
@@ -51,7 +52,7 @@ defmodule Ariadne.Flow.Store.InMemory do
   @impl Backend
   def append(%__MODULE__{agent: agent}, events, opts) do
     records = Enum.map(List.wrap(events), &record_through_json/1)
-    opts = Keyword.update(opts, :metadata, %{}, &through_json/1)
+    opts = Keyword.update(opts, :metadata, %{}, &Json.round_trip/1)
 
     Agent.get_and_update(agent, fn state ->
       case State.append(state, records, opts) do
@@ -118,9 +119,7 @@ defmodule Ariadne.Flow.Store.InMemory do
   end
 
   defp record_through_json(%Record{data: data} = record),
-    do: %Record{record | data: through_json(data)}
-
-  defp through_json(term), do: JSON.decode!(JSON.encode!(term))
+    do: %Record{record | data: Json.round_trip(data)}
 
   defp own_key(registry) do
     case Enum.find(Registry.keys(registry, self()), &is_binary/1) do
