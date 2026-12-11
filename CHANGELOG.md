@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.14.0](https://github.com/modell-aachen/flow/compare/v0.13.0...v0.14.0) (2026-12-11)
+
+
+### ⚠ BREAKING CHANGES
+
+* **store:** the in-memory store returns event data and metadata with string keys and JSON values, as the Postgres store does.
+* **store:** carry a context in the in-memory store ([#79](https://github.com/modell-aachen/flow/issues/79))
+
+### Features
+
+* **store:** carry a context in the in-memory store ([#79](https://github.com/modell-aachen/flow/issues/79)) ([308d034](https://github.com/modell-aachen/flow/commit/308d034a1a8a1e664836941126ace597241a8b5a))
+* **store:** dump an in-memory store as a JSON-safe key ([#76](https://github.com/modell-aachen/flow/issues/76)) ([7eed911](https://github.com/modell-aachen/flow/commit/7eed9118e282849cb5f78e720becb63551d7ce0c))
+* **store:** hand back in-memory data the way jsonb does ([#80](https://github.com/modell-aachen/flow/issues/80)) ([0f7fa0c](https://github.com/modell-aachen/flow/commit/0f7fa0c8e20e359479af91b3a54a2cd4c3107520))
+* **test:** give each test its own in-memory store ([#81](https://github.com/modell-aachen/flow/issues/81)) ([e7d4a45](https://github.com/modell-aachen/flow/commit/e7d4a45aea62dfee641b58333cf4c252a50d0773))
+
 ## [0.13.0](https://github.com/modell-aachen/flow/compare/v0.12.5...v0.13.0) (2026-12-10)
 
 
