@@ -74,7 +74,7 @@ defmodule AriadneFlow.MixProject do
   defp deps do
     [
       {:ecto_sql, "~> 3.10"},
-      {:jason, "~> 1.4"},
+      {:jason, "~> 1.4", only: [:dev, :test]},
       {:postgrex, ">= 0.0.0"},
       {:telemetry, "~> 1.0"},
       {:credo, "~> 1.6", only: [:dev, :test], runtime: false},

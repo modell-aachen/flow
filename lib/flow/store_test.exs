@@ -1152,8 +1152,8 @@ defmodule Ariadne.Flow.StoreTest do
       reloaded =
         store
         |> Store.dump()
-        |> Jason.encode!()
-        |> Jason.decode!()
+        |> JSON.encode!()
+        |> JSON.decode!()
         |> Store.load()
 
       assert Store.read(reloaded) == Store.read(store)

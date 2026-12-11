@@ -4,6 +4,8 @@ An event store is where all events live. `Ariadne.Flow.Application` uses a store
 
 ## Postgres store
 
+The store's `jsonb` columns are encoded and decoded by Postgrex, which uses Jason unless configured otherwise, and Flow does not depend on Jason. An application that does not depend on Jason itself sets `config :postgrex, :json_library, JSON`. Postgrex reads that setting when it is compiled, so after adding it to an existing build, run `mix deps.compile postgrex --force`.
+
 ### Creating the tables
 
 `Ariadne.Flow.Store.Postgres.Migration` defines the tables the Postgres store needs. Call it from a regular Ecto migration with the PostgreSQL schema prefix you want the tables to live in:

@@ -84,7 +84,7 @@ iex> Ariadne.Flow.Application.dispatch(application, subscribe_student(42, 7))
   - `:metadata` — the metadata stored with the event, including the defaults `:created_at` and `:position`.
   - `:type` and `:tags` — the stored form of the event, as `Ariadne.Flow.Event` wrote it.
 
-  Being a struct rather than a bare map, an entry does not implement `Access` — read a field with `entry.event`, not `entry[:event]` — and is not directly encodable by `Jason`.
+  Being a struct rather than a bare map, an entry does not implement `Access` — read a field with `entry.event`, not `entry[:event]` — and is not directly encodable as JSON.
 - `{:error, reason}` — the command returned `{:error, reason}`. Nothing is written and the reason is passed back unchanged.
 - `{:error, %Ariadne.Flow.AppendConditionError{}}` — a concurrent dispatch appended events matching this command's query between its read and its append, and deciding again did not get past it either. Nothing is written; see [concurrency](#concurrency).
 
