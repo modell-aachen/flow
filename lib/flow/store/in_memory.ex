@@ -17,6 +17,16 @@ defmodule Ariadne.Flow.Store.InMemory do
 
   def child_spec(_opts), do: Registry.child_spec(keys: :unique, name: @registry)
 
+  def registry do
+    if Process.whereis(@registry) do
+      @registry
+    else
+      raise ArgumentError,
+            "the in-memory store registry is not running: " <>
+              "start Ariadne.Flow.Store.InMemory under a supervisor"
+    end
+  end
+
   @doc """
   Starts an empty store, linked to the calling process.
 
@@ -91,20 +101,13 @@ defmodule Ariadne.Flow.Store.InMemory do
 
   @impl Backend
   def dump(%__MODULE__{agent: agent, context: context}) do
-    case Agent.get(agent, fn _state -> own_key() end) do
-      {:ok, key} ->
-        %{"key" => key, "context" => context}
-
-      :no_registry ->
-        raise ArgumentError,
-              "dumping an in-memory store needs its registry: " <>
-                "start Ariadne.Flow.Store.InMemory under a supervisor"
-    end
+    registry = registry()
+    %{"key" => Agent.get(agent, fn _state -> own_key(registry) end), "context" => context}
   end
 
   @impl Backend
   def load(%{"key" => key, "context" => context}) when is_binary(key) do
-    with [{agent, _value}] <- Registry.lookup(@registry, key),
+    with [{agent, _value}] <- Registry.lookup(registry(), key),
          true <- Process.alive?(agent) do
       %__MODULE__{agent: agent, context: context}
     else
@@ -119,20 +122,16 @@ defmodule Ariadne.Flow.Store.InMemory do
 
   defp through_json(term), do: JSON.decode!(JSON.encode!(term))
 
-  defp own_key do
-    if Process.whereis(@registry), do: {:ok, existing_or_new_key()}, else: :no_registry
-  end
-
-  defp existing_or_new_key do
-    case Registry.keys(@registry, self()) do
-      [key] -> key
-      [] -> register_new_key()
+  defp own_key(registry) do
+    case Enum.find(Registry.keys(registry, self()), &is_binary/1) do
+      nil -> register_new_key(registry)
+      key -> key
     end
   end
 
-  defp register_new_key do
+  defp register_new_key(registry) do
     key = Base.url_encode64(:crypto.strong_rand_bytes(16), padding: false)
-    {:ok, _owner} = Registry.register(@registry, key, nil)
+    {:ok, _owner} = Registry.register(registry, key, nil)
     key
   end
 
