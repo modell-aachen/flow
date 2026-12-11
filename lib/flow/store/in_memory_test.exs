@@ -78,23 +78,38 @@ defmodule Ariadne.Flow.Store.InMemoryTest do
     end
   end
 
+  describe "init/1" do
+    test "labels the store \"default\" without a :context" do
+      assert %Store{config: %InMemory{context: "default"}} = InMemory.init()
+    end
+
+    test "keeps two stores with the same context apart" do
+      store = InMemory.init(context: "shared")
+      other = InMemory.init(context: "shared")
+
+      append!(store)
+
+      assert %{events: []} = Store.read(other)
+    end
+  end
+
   describe "dump/1 and load/1" do
     test "refuse to load the key of a store that has stopped" do
-      %Store{config: agent} = InMemory.init()
-      key = InMemory.dump(agent)
+      %Store{config: %InMemory{agent: agent} = config} = InMemory.init()
+      %{"key" => key} = dumped = InMemory.dump(config)
       Agent.stop(agent)
 
-      assert_raise ArgumentError, ~r/#{key}/, fn -> InMemory.load(key) end
+      assert_raise ArgumentError, ~r/#{key}/, fn -> InMemory.load(dumped) end
     end
 
     test "refuse to dump without the registry, naming what to start" do
       peer = start_bare_peer()
-      agent = :peer.call(peer, InMemory, :init, []).config
+      config = :peer.call(peer, InMemory, :init, []).config
 
       assert_raise ArgumentError,
                    ~r/start Ariadne\.Flow\.Store\.InMemory under a supervisor/,
                    fn ->
-                     :peer.call(peer, InMemory, :dump, [agent])
+                     :peer.call(peer, InMemory, :dump, [config])
                    end
     end
   end

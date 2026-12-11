@@ -65,9 +65,9 @@ defmodule Ariadne.Flow.ConsistencyTest do
   defmodule CountingCheckpoints do
     alias Ariadne.Flow.Store.InMemory
 
-    def checkpoint({agent, reporter}, name) do
+    def checkpoint({config, reporter}, name) do
       send(reporter, {:checkpoint_query, name})
-      InMemory.checkpoint(agent, name)
+      InMemory.checkpoint(config, name)
     end
   end
 
@@ -419,8 +419,8 @@ defmodule Ariadne.Flow.ConsistencyTest do
     end
   end
 
-  defp counting_store(%Store{config: agent}) do
-    %Store{module: CountingCheckpoints, config: {agent, self()}}
+  defp counting_store(%Store{config: config}) do
+    %Store{module: CountingCheckpoints, config: {config, self()}}
   end
 
   defp queries_for(name) do
