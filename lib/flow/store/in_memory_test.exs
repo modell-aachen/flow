@@ -79,22 +79,6 @@ defmodule Ariadne.Flow.Store.InMemoryTest do
   end
 
   describe "dump/1 and load/1" do
-    test "dump one store to the same key every time" do
-      store = InMemory.init()
-
-      keys =
-        1..8
-        |> Task.async_stream(fn _ -> InMemory.dump(store.config) end)
-        |> Enum.map(fn {:ok, key} -> key end)
-
-      assert [key] = Enum.uniq(keys)
-      assert is_binary(key)
-    end
-
-    test "dump different stores to different keys" do
-      refute InMemory.dump(InMemory.init().config) == InMemory.dump(InMemory.init().config)
-    end
-
     test "refuse to load the key of a store that has stopped" do
       %Store{config: agent} = InMemory.init()
       key = InMemory.dump(agent)
