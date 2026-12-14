@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.15.1](https://github.com/modell-aachen/flow/compare/v0.15.0...v0.15.1) (2026-12-14)
+
+
+### Features
+
+* **application:** report the first position reactors have not handled ([#88](https://github.com/modell-aachen/flow/issues/88)) ([4b61917](https://github.com/modell-aachen/flow/commit/4b619178a1d801a05a435826270fd76d095c07c5))
+* **event_reducer:** fold after a position and report a reducer's last position ([#86](https://github.com/modell-aachen/flow/issues/86)) ([ce1d92c](https://github.com/modell-aachen/flow/commit/ce1d92ca10c547e1b1805194fb9499a62742d889))
+
 ## [0.15.0](https://github.com/modell-aachen/flow/compare/v0.14.0...v0.15.0) (2026-12-11)
 
 
