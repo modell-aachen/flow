@@ -174,3 +174,36 @@ Both `Ariadne.Flow.Projection` and `Ariadne.Flow.Composite` implement the `Ariad
 - `query/1` returns a list of `Ariadne.Flow.Filter` values describing which events the reducer needs. For a projection this is just its filter; for a composite it is the union of its children's queries. `Ariadne.Flow.Store.read/3` normalises it once, and the read it returns is what both the result and the append condition of a dispatch are built from.
 
 This shared behaviour is what lets the rest of `Ariadne.Flow` treat projections and composites uniformly.
+
+### Evaluating after a position
+
+`Ariadne.Flow.EventReducer.evaluate/3` reads the reducer's query from a store, folds the events into the reducer's result and returns `%{result: result, read: read}`. Its `after:` option is passed on to the store read, so only the events after that position are read and folded — the shape of a catch-up that resumes from a checkpoint. `evaluate/2` is `evaluate/3` without options.
+
+A composite reads the union of its reducers' events, so the read's `last_position` is the last position of any of them. `Ariadne.Flow.EventReducer.last_position/2` answers the position of the last of a read's events that matches one reducer's own query, or `0` when none does, and a caller that evaluated a composite asks it once per sub-reducer:
+
+```elixir
+alias Ariadne.Flow.Composite
+alias Ariadne.Flow.EventReducer
+alias Ariadne.Flow.Projection
+
+enrollments =
+  Projection.new(
+    %{initial_state: 0, filter: %{types: [StudentSubscribedToCourse]}},
+    fn count, %StudentSubscribedToCourse{}, _metadata -> count + 1 end
+  )
+
+capacity =
+  Projection.new(
+    %{initial_state: 0, filter: %{types: [CourseCapacityChanged], only_last_event: true}},
+    fn _capacity, %CourseCapacityChanged{new_capacity: capacity}, _metadata -> capacity end
+  )
+
+course = Composite.new(%{enrollments: enrollments, capacity: capacity}, & &1)
+
+%{result: state, read: read} = EventReducer.evaluate(course, store, after: checkpoint)
+
+EventReducer.last_position(enrollments, read.events)
+EventReducer.last_position(capacity, read.events)
+```
+
+`last_position/2` matches the stored `type` and `tags` of each `Ariadne.Flow.Store.SequencedRecord`, so it needs no deserialisation. A read with `after:` that finds nothing has a `last_position` of `0`, not the position it started after; a caller resuming from a checkpoint keeps its own position in that case.
