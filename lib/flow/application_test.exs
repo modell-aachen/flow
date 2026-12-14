@@ -204,6 +204,17 @@ defmodule Ariadne.Flow.ApplicationTest do
     end
   end
 
+  defmodule OthersReactor do
+    alias Ariadne.Flow.ApplicationTest.OtherEvent
+    alias Ariadne.Flow.Reactor
+
+    def reactor do
+      Reactor.new(%{name: "others", filter: %{types: [OtherEvent]}}, fn _event, _metadata ->
+        :ok
+      end)
+    end
+  end
+
   # A scheduler that reports every run as durably enqueued and hands it to another process
   # after a delay, standing in for a job system. `delay: :never` is the job row that is
   # written but never picked up — what Flow's own execution is not allowed to substitute for.
@@ -1280,6 +1291,98 @@ defmodule Ariadne.Flow.ApplicationTest do
       assert :ok = Application.bootstrap_reactors(application)
 
       refute_received {:scheduled, _, _, _}
+    end
+  end
+
+  defp history_handled_through_one do
+    application = Application.new(%{store: inbox_store(), reactors: [HistoryReactor]})
+    {:ok, _} = Application.dispatch(application, count_command(1))
+
+    application
+  end
+
+  defp append_unhandled(%Application{store: store}, command) do
+    {:ok, _} = Application.dispatch(Application.new(%{store: store}), command)
+  end
+
+  describe "first_unhandled_position/2" do
+    test "is the position of the first matching event after the reactor's checkpoint" do
+      application = history_handled_through_one()
+      append_unhandled(application, count_command(1))
+      append_unhandled(application, count_command(1))
+
+      assert Application.first_unhandled_position(application, [HistoryReactor]) == 2
+    end
+
+    test "is nil once the reactor has handled every matching event" do
+      application = history_handled_through_one()
+      append_unhandled(application, count_command(1))
+      :ok = Application.catch_up(application)
+
+      assert Application.first_unhandled_position(application, [HistoryReactor]) == nil
+    end
+
+    test "is nil for a reactor no event concerns" do
+      application = history_handled_through_one()
+
+      assert Application.first_unhandled_position(application, [OthersReactor]) == nil
+    end
+
+    test "is the lowest over the reactors, reading one without a checkpoint from the start" do
+      application = Application.new(%{store: inbox_store(), reactors: [HistoryReactor]})
+      append_unhandled(application, count_then_other_command())
+      :ok = Application.catch_up(application)
+      append_unhandled(application, count_command(1))
+
+      assert Store.checkpoint(application.store, "others") == nil
+
+      assert Application.first_unhandled_position(application, [HistoryReactor]) == 3
+      assert Application.first_unhandled_position(application, [OthersReactor]) == 2
+
+      assert Application.first_unhandled_position(application, [HistoryReactor, OthersReactor]) ==
+               2
+    end
+  end
+
+  describe "caught_up?/3" do
+    test "is false while a matching event at or before the position is unhandled" do
+      application = history_handled_through_one()
+      append_unhandled(application, count_command(1))
+
+      refute Application.caught_up?(application, [HistoryReactor], 2)
+      refute Application.caught_up?(application, [HistoryReactor], 3)
+    end
+
+    test "is true once the reactor has run" do
+      application = history_handled_through_one()
+      append_unhandled(application, count_command(1))
+      :ok = Application.catch_up(application)
+
+      assert Application.caught_up?(application, [HistoryReactor], 2)
+    end
+
+    test "is true for a reactor no event up to the position concerns" do
+      application = history_handled_through_one()
+
+      assert Application.caught_up?(application, [OthersReactor], 1)
+    end
+
+    test "ignores unhandled events beyond the position" do
+      application = history_handled_through_one()
+      append_unhandled(application, count_command(1))
+
+      assert Application.caught_up?(application, [HistoryReactor], 1)
+      assert Application.first_unhandled_position(application, [HistoryReactor]) == 2
+    end
+
+    test "is false when any of the reactors lags, an unstarted one counting every match" do
+      application = Application.new(%{store: inbox_store(), reactors: [HistoryReactor]})
+      append_unhandled(application, count_then_other_command())
+      :ok = Application.catch_up(application)
+
+      assert Application.caught_up?(application, [HistoryReactor], 2)
+      refute Application.caught_up?(application, [HistoryReactor, OthersReactor], 2)
+      assert Application.caught_up?(application, [HistoryReactor, OthersReactor], 1)
     end
   end
 

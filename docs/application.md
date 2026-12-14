@@ -368,6 +368,27 @@ That makes it the call to make at deploy or boot, once per store, so a new react
 
 `catch_up/2` is unchanged by it and still the tool for everything else: a reactor parked on a poison event, events another node appended, a replay by rename.
 
+## Asking how far reactors are
+
+A read model kept by an asynchronous reactor lags the events behind it. `first_unhandled_position/2` and `caught_up?/3` tell a reader how far it lags, for reactors it names:
+
+```elixir
+iex> Ariadne.Flow.Application.first_unhandled_position(application, [MyApp.Reactors.Roster])
+42
+iex> Ariadne.Flow.Application.caught_up?(application, [MyApp.Reactors.Roster], 41)
+true
+iex> Ariadne.Flow.Application.caught_up?(application, [MyApp.Reactors.Roster], 42)
+false
+```
+
+**The first unhandled position is the lowest position, over the reactors given, of the first event a reactor's filter matches after its checkpoint**, and `nil` when none of them has one. Events the filter skips never count, so a reactor that nothing up to a position concerns is caught up to it whatever its checkpoint says. `caught_up?/3` is true when that position is `nil` or beyond the one asked about: every matching event at or before it has been handled, and the read model reflects them.
+
+**A reactor with no checkpoint is read from the start of the store**, so an unstarted reactor counts every matching event as unhandled — including a `:head` reactor no dispatch has run yet. A reader asking about a reactor that has never run is told it is behind rather than up to date.
+
+The reactors are passed in rather than taken from the application, because a reader cares about the ones behind the data it is about to read, not about every reactor configured. Each answer reads the store once per reactor.
+
+This is the reader's side of the question a [synchronous reactor](#synchronous-reactors) answers for the writer. A dispatch that waits on its reactors makes every write pay for them; asking instead lets the write return at once and lets the reader decide — wait and ask again, or serve what it has and say that it is stale — given a position it already knows, such as the last one its client saw. Use a synchronous reactor when the caller of the dispatch must read its own write; ask when someone else will read it later.
+
 ## Concurrency
 
 Dispatches can run in parallel. Each one takes a snapshot of the events its command cares about, decides what to do from that snapshot, and appends the resulting events. If another dispatch slips in and appends matching events in between, the later dispatch's snapshot is stale and its append is rejected.

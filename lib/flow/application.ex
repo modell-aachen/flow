@@ -8,6 +8,7 @@ defmodule Ariadne.Flow.Application do
   alias Ariadne.Flow.EventReducer
   alias Ariadne.Flow.Handoff
   alias Ariadne.Flow.PostCommitError
+  alias Ariadne.Flow.Reactor
   alias Ariadne.Flow.ReactorError
   alias Ariadne.Flow.ReactorRun
   alias Ariadne.Flow.Scheduler
@@ -86,6 +87,19 @@ defmodule Ariadne.Flow.Application do
     |> reactor_error()
   end
 
+  def first_unhandled_position(%__MODULE__{store: store}, reactor_modules) do
+    reactor_modules
+    |> Enum.map(&first_unhandled(store, &1.reactor()))
+    |> Enum.reject(&is_nil/1)
+    |> Enum.min(fn -> nil end)
+  end
+
+  def caught_up?(%__MODULE__{} = application, reactor_modules, position) do
+    application
+    |> first_unhandled_position(reactor_modules)
+    |> beyond?(position)
+  end
+
   def query(%__MODULE__{store: store}, event_reducer) do
     EventReducer.evaluate(event_reducer, store).result
   end
@@ -103,6 +117,18 @@ defmodule Ariadne.Flow.Application do
                 "on — repeated: #{Enum.map_join(repeated, ", ", &inspect(elem(&1, 0)))}"
     end
   end
+
+  defp first_unhandled(store, %Reactor{name: name} = reactor) do
+    checkpoint = Store.checkpoint(store, name) || 0
+
+    case Store.read(store, Reactor.query(reactor), after: checkpoint, limit: 1).events do
+      [%{position: position}] -> position
+      [] -> nil
+    end
+  end
+
+  defp beyond?(nil, _position), do: true
+  defp beyond?(first_unhandled, position), do: first_unhandled > position
 
   defp out_of_band_handoff(%__MODULE__{reactors: reactors, scheduler: scheduler}, opts) do
     Handoff.new(%{
