@@ -370,18 +370,14 @@ That makes it the call to make at deploy or boot, once per store, so a new react
 
 ## Asking how far reactors are
 
-A read model kept by an asynchronous reactor lags the events behind it. `first_unhandled_position/2` and `caught_up?/3` tell a reader how far it lags, for reactors it names:
+A read model kept by an asynchronous reactor lags the events behind it. `first_unhandled_position/2` tells a reader how far it lags, for reactors it names:
 
 ```elixir
 iex> Ariadne.Flow.Application.first_unhandled_position(application, [MyApp.Reactors.Roster])
 42
-iex> Ariadne.Flow.Application.caught_up?(application, [MyApp.Reactors.Roster], 41)
-true
-iex> Ariadne.Flow.Application.caught_up?(application, [MyApp.Reactors.Roster], 42)
-false
 ```
 
-**The first unhandled position is the lowest position, over the reactors given, of the first event a reactor's filter matches after its checkpoint**, and `nil` when none of them has one. Events the filter skips never count, so a reactor that nothing up to a position concerns is caught up to it whatever its checkpoint says. `caught_up?/3` is true when that position is `nil` or beyond the one asked about: every matching event at or before it has been handled, and the read model reflects them.
+**The first unhandled position is the lowest position, over the reactors given, of the first event a reactor's filter matches after its checkpoint**, and `nil` when none of them has one. Events the filter skips never count, so a reactor that nothing up to a position concerns is caught up to it whatever its checkpoint says. **The reactors are caught up to a position when the answer is `nil` or greater than it**: every matching event at or before it has been handled, and the read model reflects them. A reader holding many positions — a batch of jobs, each from its own event — asks once and compares each against the one answer.
 
 **A reactor with no checkpoint is read from the start of the store**, so an unstarted reactor counts every matching event as unhandled — including a `:head` reactor no dispatch has run yet. A reader asking about a reactor that has never run is told it is behind rather than up to date.
 

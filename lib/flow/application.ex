@@ -94,12 +94,6 @@ defmodule Ariadne.Flow.Application do
     |> Enum.min(fn -> nil end)
   end
 
-  def caught_up?(%__MODULE__{} = application, reactor_modules, position) do
-    application
-    |> first_unhandled_position(reactor_modules)
-    |> beyond?(position)
-  end
-
   def query(%__MODULE__{store: store}, event_reducer) do
     EventReducer.evaluate(event_reducer, store).result
   end
@@ -126,9 +120,6 @@ defmodule Ariadne.Flow.Application do
       [] -> nil
     end
   end
-
-  defp beyond?(nil, _position), do: true
-  defp beyond?(first_unhandled, position), do: first_unhandled > position
 
   defp out_of_band_handoff(%__MODULE__{reactors: reactors, scheduler: scheduler}, opts) do
     Handoff.new(%{

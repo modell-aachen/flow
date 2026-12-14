@@ -1344,48 +1344,6 @@ defmodule Ariadne.Flow.ApplicationTest do
     end
   end
 
-  describe "caught_up?/3" do
-    test "is false while a matching event at or before the position is unhandled" do
-      application = history_handled_through_one()
-      append_unhandled(application, count_command(1))
-
-      refute Application.caught_up?(application, [HistoryReactor], 2)
-      refute Application.caught_up?(application, [HistoryReactor], 3)
-    end
-
-    test "is true once the reactor has run" do
-      application = history_handled_through_one()
-      append_unhandled(application, count_command(1))
-      :ok = Application.catch_up(application)
-
-      assert Application.caught_up?(application, [HistoryReactor], 2)
-    end
-
-    test "is true for a reactor no event up to the position concerns" do
-      application = history_handled_through_one()
-
-      assert Application.caught_up?(application, [OthersReactor], 1)
-    end
-
-    test "ignores unhandled events beyond the position" do
-      application = history_handled_through_one()
-      append_unhandled(application, count_command(1))
-
-      assert Application.caught_up?(application, [HistoryReactor], 1)
-      assert Application.first_unhandled_position(application, [HistoryReactor]) == 2
-    end
-
-    test "is false when any of the reactors lags, an unstarted one counting every match" do
-      application = Application.new(%{store: inbox_store(), reactors: [HistoryReactor]})
-      append_unhandled(application, count_then_other_command())
-      :ok = Application.catch_up(application)
-
-      assert Application.caught_up?(application, [HistoryReactor], 2)
-      refute Application.caught_up?(application, [HistoryReactor, OthersReactor], 2)
-      assert Application.caught_up?(application, [HistoryReactor, OthersReactor], 1)
-    end
-  end
-
   describe "around_event" do
     test "refuses an around_event that is not a function of the envelope and the handling" do
       assert_raise ArgumentError, ~r/:around_event/, fn ->
