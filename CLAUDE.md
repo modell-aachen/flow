@@ -19,7 +19,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 [README.md](README.md) covers local development and the no-copyleft dependency rule.
 
-`dev/flow/examples/` (course, unique username, page responsible, dynamic product price) is the canonical usage reference and is excluded from the generated docs. Where a guide and the code disagree, the examples are authoritative — e.g. `docs/event_reducer.md` shows `Projection.new/1` with `handler:` in the attrs map, but the real API is `Projection.new(attrs, handler)`.
+`dev/flow/examples/` (course, unique username, page responsible, dynamic product price) is the canonical usage reference and is excluded from the generated docs. Where a guide and the code disagree, the examples are authoritative.
 
 ## Commands
 

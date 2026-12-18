@@ -42,9 +42,9 @@ course_42_exists =
       types: [CourseDefined],
       tags: ["course:42"]
     },
-    initial_state: false,
-    handler: fn _state, %CourseDefined{}, _metadata -> true end
-  })
+    initial_state: false},
+    fn _state, %CourseDefined{}, _metadata -> true end
+  )
 ```
 
 A projection consists of the following essential parts:
@@ -63,9 +63,9 @@ def course_exists(course_id) do
       types: [CourseDefined],
       tags: ["course:#{course_id}"]
     },
-    initial_state: false,
-    handler: fn _state, %CourseDefined{}, _metadata -> true end
-  })
+    initial_state: false},
+    fn _state, %CourseDefined{}, _metadata -> true end
+  )
 end
 ```
 
@@ -80,12 +80,12 @@ def course_capacity(course_id) do
       types: [CourseDefined, CourseCapacityChanged],
       tags: ["course:#{course_id}"]
     },
-    initial_state: 0,
-    handler: fn
+    initial_state: 0},
+    fn
       _state, %CourseDefined{capacity: capacity}, _metadata -> capacity
       _state, %CourseCapacityChanged{new_capacity: new}, _metadata -> new
     end
-  })
+  )
 end
 ```
 
@@ -98,9 +98,9 @@ def course_subscriptions(course_id) do
       types: [StudentSubscribedToCourse],
       tags: ["course:#{course_id}"]
     },
-    initial_state: 0,
-    handler: fn count, %StudentSubscribedToCourse{}, _metadata -> count + 1 end
-  })
+    initial_state: 0},
+    fn count, %StudentSubscribedToCourse{}, _metadata -> count + 1 end
+  )
 end
 ```
 
@@ -118,12 +118,12 @@ def course_capacity(course_id) do
       tags: ["course:#{course_id}"],
       only_last_event: true
     },
-    initial_state: 0,
-    handler: fn
+    initial_state: 0},
+    fn
       _state, %CourseDefined{capacity: capacity}, _metadata -> capacity
       _state, %CourseCapacityChanged{new_capacity: new}, _metadata -> new
     end
-  })
+  )
 end
 ```
 
