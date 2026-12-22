@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.15.2](https://github.com/modell-aachen/flow/compare/v0.15.1...v0.15.2) (2026-12-22)
+
+
+### Features
+
+* **handoff:** queue only the reactors an append concerns (ENA-671) ([#91](https://github.com/modell-aachen/flow/issues/91)) ([0554196](https://github.com/modell-aachen/flow/commit/055419612617814f4a7f8a8c954d47fb35d7d0fc))
+
 ## [0.15.1](https://github.com/modell-aachen/flow/compare/v0.15.0...v0.15.1) (2026-12-14)
 
 
