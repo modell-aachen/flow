@@ -19,6 +19,13 @@ defmodule Ariadne.Flow.HandoffTest do
     def tags(%{count: count}), do: ["count:#{count}"]
   end
 
+  defmodule OtherEvent do
+    @derive Ariadne.Flow.Event
+    defstruct []
+
+    def tags(_event), do: []
+  end
+
   defmodule Recorder do
     alias Ariadne.Flow.HandoffTest.CountEvent
     alias Ariadne.Flow.Reactor
@@ -67,6 +74,20 @@ defmodule Ariadne.Flow.HandoffTest do
   defmodule SyncFromOriginReactor do
     alias Ariadne.Flow.HandoffTest.Recorder
     def reactor, do: Recorder.reactor("sync-from-origin", %{sync: true, start_after_position: 0})
+  end
+
+  defmodule OthersReactor do
+    alias Ariadne.Flow.HandoffTest.OtherEvent
+    alias Ariadne.Flow.HandoffTest.Recorder
+    def reactor, do: Recorder.reactor("others", %{filter: %{types: [OtherEvent]}})
+  end
+
+  defmodule SyncOthersReactor do
+    alias Ariadne.Flow.HandoffTest.OtherEvent
+    alias Ariadne.Flow.HandoffTest.Recorder
+
+    def reactor,
+      do: Recorder.reactor("sync-others", %{filter: %{types: [OtherEvent]}, sync: true})
   end
 
   defmodule BoomFromOriginReactor do
@@ -212,6 +233,15 @@ defmodule Ariadne.Flow.HandoffTest do
     events
   end
 
+  defp append_events(store, events) do
+    command = Composite.new(%{count: num_counts_projection()}, fn _ -> {:ok, events} end)
+
+    {:ok, %{events: envelopes}} =
+      CommandHandler.handle(CommandHandler.new(%{command: command}), store)
+
+    envelopes
+  end
+
   defp hand_off(reactors, store, events, attrs \\ %{}) do
     attrs
     |> Map.merge(%{reactors: reactors})
@@ -290,6 +320,59 @@ defmodule Ariadne.Flow.HandoffTest do
 
       assert [%ReactorRun{metadata: %{"tenant_id" => "acme"}}] =
                hand_off([CountsReactor], store, events, %{metadata: %{"tenant_id" => "acme"}})
+    end
+  end
+
+  describe "hand_off/3 picks the reactors its events concern" do
+    test "hands back a run only for the reactor whose filter matches" do
+      store = inbox_store()
+      events = append_events(store, [%OtherEvent{}])
+
+      assert [%ReactorRun{reactor: OthersReactor}] =
+               hand_off([AlphaReactor, OthersReactor, BetaReactor], store, events)
+    end
+
+    test "hands back no runs, and offers none, when no filter matches" do
+      store = inbox_store()
+      events = append_events(store, [%OtherEvent{}])
+
+      assert [] =
+               hand_off([AlphaReactor, BetaReactor], store, events, %{
+                 scheduler: DecliningScheduler
+               })
+
+      refute_received {:offered, _runs}
+    end
+
+    test "hands back one run for a reactor matching any of several events" do
+      store = inbox_store()
+      events = append_events(store, [%OtherEvent{}, %CountEvent{}, %CountEvent{}, %OtherEvent{}])
+
+      assert [%ReactorRun{reactor: CountsReactor}] = hand_off([CountsReactor], store, events)
+    end
+
+    test "initializes the checkpoint of every reactor, matching or not" do
+      store = inbox_store()
+      _earlier = append(store)
+      events = append_events(store, [%OtherEvent{}])
+
+      hand_off([CountsReactor, OthersReactor, FromOriginReactor], store, events)
+
+      assert Store.checkpoint(store, "counts") == 1
+      assert Store.checkpoint(store, "others") == 1
+      assert Store.checkpoint(store, "from-origin") == 0
+    end
+
+    test "runs a reactor declaring history on the dispatch that starts it, matching or not" do
+      store = inbox_store()
+      _earlier = append(store)
+
+      starting = append_events(store, [%OtherEvent{}])
+      assert [] = drive([FromOriginReactor], store, starting)
+      assert_received {:got, "from-origin", %CountEvent{count: 1}, _}
+
+      later = append_events(store, [%OtherEvent{}])
+      assert [] = hand_off([FromOriginReactor], store, later)
     end
   end
 
@@ -575,6 +658,21 @@ defmodule Ariadne.Flow.HandoffTest do
       assert_received {:scheduled, [%ReactorRun{reactor: CountsReactor}], _store, _opts}
     end
 
+    test "neither awaits nor offers the reactors its events do not concern" do
+      store = inbox_store()
+      events = append(store)
+
+      assert [%ReactorRun{reactor: SyncReactor}] =
+               hand_off([SyncReactor, SyncOthersReactor, OthersReactor], store, events, %{
+                 scheduler: DecliningScheduler,
+                 nested: true
+               })
+
+      refute_received {:offered, _runs}
+      assert Store.checkpoint(store, "sync-others") == 0
+      assert Store.checkpoint(store, "others") == 0
+    end
+
     # The async run's work lands after the outer commit either way — through a job row the
     # scheduler inserted, or through the next dispatch or catch-up.
     test "drops an async run the scheduler did not schedule rather than executing it" do
@@ -669,6 +767,20 @@ defmodule Ariadne.Flow.HandoffTest do
       assert nil == Store.checkpoint(store, "counts")
     end
 
+    test "offers a run for every checkpointed reactor, whatever was appended last" do
+      store = inbox_store()
+      hand_off([CountsReactor, OthersReactor], store, append(store))
+
+      assert [] =
+               catch_up([CountsReactor, OthersReactor], store, %{scheduler: DecliningScheduler})
+
+      assert_received {:offered,
+                       [
+                         %ReactorRun{reactor: CountsReactor},
+                         %ReactorRun{reactor: OthersReactor}
+                       ]}
+    end
+
     test "collects the failures of the runs it executed" do
       store = inbox_store()
       _events = append(store)
@@ -732,6 +844,14 @@ defmodule Ariadne.Flow.HandoffTest do
       hand_off([FromOriginReactor], store, events)
 
       assert [%ReactorRun{reactor: FromPositionReactor}] =
+               bootstrap_reactors([FromOriginReactor, FromPositionReactor], store)
+    end
+
+    test "returns a run for every reactor it starts, with no matching event in the store" do
+      store = inbox_store()
+      _events = append_events(store, [%OtherEvent{}])
+
+      assert [%ReactorRun{reactor: FromOriginReactor}, %ReactorRun{reactor: FromPositionReactor}] =
                bootstrap_reactors([FromOriginReactor, FromPositionReactor], store)
     end
 
