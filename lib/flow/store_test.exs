@@ -1213,7 +1213,7 @@ defmodule Ariadne.Flow.StoreTest do
       handler_id,
       events,
       fn name, measurements, metadata, _ ->
-        send(parent, {:telemetry, name, measurements, metadata})
+        if self() == parent, do: send(parent, {:telemetry, name, measurements, metadata})
       end,
       nil
     )
