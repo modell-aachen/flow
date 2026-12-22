@@ -24,19 +24,19 @@ defmodule Ariadne.Flow.Handoff do
   def hand_off(%__MODULE__{reactors: []}, %Store{}, _events), do: []
 
   def hand_off(%__MODULE__{nested: true} = handoff, %Store{} = store, events) do
-    init_checkpoints(handoff, store, events)
+    {awaited, deferrable} =
+      handoff
+      |> dispatch_runs(store, events)
+      |> Enum.split_with(&ReactorRun.sync?/1)
 
-    {awaited, deferrable} = Enum.split_with(runs(handoff), &ReactorRun.sync?/1)
     _dropped = unscheduled(deferrable, handoff, store)
 
     awaited
   end
 
   def hand_off(%__MODULE__{} = handoff, %Store{} = store, events) do
-    init_checkpoints(handoff, store, events)
-
     handoff
-    |> runs()
+    |> dispatch_runs(store, events)
     |> unscheduled(handoff, store)
   end
 
@@ -106,7 +106,7 @@ defmodule Ariadne.Flow.Handoff do
   defp log(%{name: name, position: position} = failure) do
     Logger.error(fn ->
       "[ariadne.flow] reactor #{inspect(name)} failed#{at(position)}: #{describe(failure)}\n" <>
-        "Its checkpoint stayed put, so the next dispatch or catch_up runs it again."
+        "Its checkpoint stayed put, so the next dispatch it matches or catch_up runs it again."
     end)
   end
 
@@ -130,7 +130,20 @@ defmodule Ariadne.Flow.Handoff do
     Enum.reject(reactor_runs, &MapSet.member?(scheduled, ReactorRun.name(&1)))
   end
 
-  defp runs(%__MODULE__{reactors: reactors, metadata: metadata}), do: runs(reactors, metadata)
+  defp dispatch_runs(%__MODULE__{reactors: reactors, metadata: metadata} = handoff, store, events) do
+    started = init_checkpoints(handoff, store, events)
+
+    reactors
+    |> Enum.filter(&concerned?(&1.reactor(), started, events))
+    |> runs(metadata)
+  end
+
+  defp concerned?(%Reactor{} = reactor, started, events) do
+    starts_with_history?(reactor, started) or Enum.any?(events, &Reactor.matches?(reactor, &1))
+  end
+
+  defp starts_with_history?(%Reactor{start_after_position: :head}, _started), do: false
+  defp starts_with_history?(%Reactor{name: name}, started), do: name in started
 
   defp runs(reactors, metadata) do
     Enum.map(reactors, &ReactorRun.new(%{reactor: &1, metadata: metadata}))
